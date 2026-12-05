@@ -527,15 +527,18 @@ class ConveyorRules(unittest.TestCase):
         self.assertIn(held,[x['id'] for x in c.hands[2]])
         self.assertEqual([x['rank'] for x in c.hands[3]],[4])
 
-    def test_urgent_rotation_returns_every_played_non_urgent_card(self):
+    def test_urgent_rotation_returns_a_random_half_of_non_urgent_discards(self):
         g=self.game();c=self.table(g,[[18,4],[7],[8,18],[9]])
         returned = [c.pile.pop() for _ in range(5)]
         other_urgent = c.hands[2].pop()
         c.discard.extend(returned + [other_urgent])
         urgent = c.hands[0][0]
-        g.action(0,'urgent',[urgent['id']],effect='rotate')
-        self.assertCountEqual(c.pile[-5:], returned)
-        self.assertEqual(c.discard, [other_urgent])
+        sampled = [returned[1], returned[4]]
+        with patch('conveyor.random.sample', return_value=sampled) as sample:
+            g.action(0,'urgent',[urgent['id']],effect='rotate')
+        sample.assert_called_once_with(returned, 2)
+        self.assertCountEqual(c.pile[-2:], sampled)
+        self.assertEqual(c.discard, [returned[0], returned[2], returned[3], other_urgent])
         self.assertEqual(c.destroyed, [urgent])
         self.conservation(g)
 
@@ -606,6 +609,29 @@ class ConveyorRules(unittest.TestCase):
         self.assertIn(id,[x['id'] for x in c.hands[1]])
         self.assertIn(id,[x['id'] for x in c.seat_plays[0]['cards']])
         self.assertNotIn(id,[x['id'] for x in c.discard])
+
+    def test_money_buys_cross_then_hook_and_can_interrupt_before_free_lead(self):
+        g=self.game('money','anchor','anchor','anchor')
+        c=self.table(g,[[11,12],[5,10],[5,5,9],[5,8]])
+        c.interactive=True
+        c.turn=3
+        c.resources[0]['money']=8
+        g.action(3,'play',[c.hands[3][0]['id']])
+        g.action(0,'choice')
+        g.action(2,'auto',[card['id'] for card in c.hands[2] if card['rank']==5])
+        first=c.pending[0]['cards'][0]['id']
+        g.action(0,'choice',[first])
+        self.assertTrue(any(m['action']=='hook' for m in c.priority_moves(0)))
+        g.action(1,'auto',[c.hands[1][0]['id']])
+        second=c.pending[0]['cards'][0]['id']
+        self.assertTrue(c.direct_passes)
+        g.action(0,'choice',[second])
+        self.assertIn(0,c.priority['bots'])
+        self.assertTrue(c.direct_passes)
+        self.assertNotIn(c.name(1)+'获得自由牌权。',c.log)
+        g.action(0,'auto',[first,second])
+        self.assertEqual(c.last['kind'],'叉')
+        self.assertEqual(c.resources[0]['money'],2)
 
     def test_scavenge_first_two_own_turns(self):
         g=self.game('balance','scavenge');c=self.table(g,[[4,6],[7],[8],[9]])

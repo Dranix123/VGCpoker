@@ -137,7 +137,8 @@ def leave_room(room, uid):
 def audio_waiting(room):
     event = room.get('audioEvent')
     if not event or time.monotonic() >= event['expires']: return False
-    active = {p['id'] for p in room['players'] if not p.get('bot') and p.get('audioEnabled') and time.time() - p.get('seen', 0) < 15}
+    active = {p['id'] for p in room['players'] if not p.get('bot') and p.get('audioEnabled')
+              and p['id'] not in room.get('finishedWatch', ()) and time.time() - p.get('seen', 0) < 15}
     return bool((set(event['listeners']) & active) - set(event['acknowledged']))
 
 def queue_audio(room, items):
@@ -291,35 +292,40 @@ def matchable(room, mode=None):
 def match_counts():
     return {mode: sum(matchable(r, mode) for r in ROOMS.values()) for mode in MODES}
 
+def can_watch_finished(game, seat):
+    return bool(game and game.phase == 'play' and seat is not None and seat in game.finished and seat not in game.urgent_last)
+
 def room_view(room, uid):
-    seat = next((i for i, p in enumerate(room['players']) if p['id'] == uid and not p.get('departed')), None)
-    spectator = seat is None
+    player_seat = next((i for i, p in enumerate(room['players']) if p['id'] == uid and not p.get('departed')), None)
     opening = update_opening_clock(room)
-    if room.get('game'): update_priority_clock(room, expire=False)
-    game = room['game'].view(seat) if room.get('game') else None
-    if game:
-        g = room['game']
+    g = room.get('game')
+    finished_watch = can_watch_finished(g, player_seat) and uid in room.get('finishedWatch', ())
+    seat = None if finished_watch else player_seat
+    spectator = seat is None
+    game = None
+    if g:
+        update_priority_clock(room, expire=False)
+        clock = room.get('priorityClock')
+        owns_clock = bool(clock and clock['seat'] == seat)
+        game = g.view(seat, priority_actor=clock['actor'] if owns_clock else None) if g.mode == 'conveyor' else g.view(seat)
         core = g.core if g.mode == 'conveyor' else g
         shown = room.get('shownSeats', ()) if room.get('shownMatch') == room.get('matchId') else ()
-        watching = spectator and room['options'].get('allowSpectators') and not room.get('single')
+        watching = finished_watch or (spectator and room['options'].get('allowSpectators') and not room.get('single'))
         game['publicHands'] = core.public_hands(None if watching else shown)
         if opening:
             expires = opening['expires']
             game['openingClock'] = {'round':opening['key'][2], 'waiting':expires is None,
                                     'remaining':10 if expires is None else max(0, math.ceil(expires - time.monotonic()))}
-        if not spectator and g.priority_paused():
-            actor = next(s for s in core.priority['pending']
-                         if s != core.turn and not core.players[s].get('autoplay'))
-            game['priorityResponder'] = core.owners[actor] if g.mode == 'conveyor' else actor
-            if g.mode == 'conveyor':
-                game['priorityResponseActor'] = actor
+        game['priorityWaiting'] = bool(clock or g.priority_paused())
+        if clock and not owns_clock: game['response'] = None
+        game['priority'] = {'moves':game['response']['moves']} if game['response'] else None
         if game['phase'] == 'setup':
             game['confirmationSeats'] = sorted({core.owners[s] if g.mode == 'conveyor' else s for s in core.confirmation_seats()})
-        clock = room.get('priorityClock')
-        game['priorityClock'] = {'seat':clock['seat'], 'actor':clock['actor'], 'paused':'pausedAt' in clock, 'remaining':max(0, __import__('math').ceil(clock['expires']-clock.get('pausedAt', time.time())))} if clock else None
-    if spectator and game: game['response'] = None; game['priority'] = None
+        game['priorityClock'] = {'mine':owns_clock, 'paused':'pausedAt' in clock,
+                                 'remaining':max(0, math.ceil(clock['expires']-clock.get('pausedAt', time.time())))} if clock else None
 
-    return {'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'players': [{k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')} for p in room['players']],
+    return {'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
+            'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [{k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')} for p in room['players']],
             'skills': conveyor_skills(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
             'audioEvent': {'id':room['audioEvent']['id'], 'items':[{k:v for k,v in item.items() if k != 'recipient'} for item in room['audioEvent']['items'] if 'recipient' not in item or item['recipient'] == uid]} if room.get('audioEvent') and not spectator else None, 'audioWaiting': audio_waiting(room) if not spectator else False, 'bubbles': {str(i): room['bubbles'][p['id']]['text'] for i, p in enumerate(room['players']) if room.get('bubbles', {}).get(p['id'], {}).get('expires', 0) > time.time()}, 'game': game, 'revision': room['revision']}
 
@@ -727,6 +733,18 @@ class Handler(BaseHTTPRequestHandler):
             if not room: raise RuleError('你还没有加入房间。')
             host = room['host'] == uid
             seat = next(i for i, p in enumerate(room['players']) if p['id'] == uid)
+            if path == '/api/watch-finished':
+                enabled = b.get('enabled')
+                if not isinstance(enabled, bool) or not can_watch_finished(room.get('game'), seat):
+                    raise RuleError('本局出完牌后才能切换观战。')
+                watching = room.setdefault('finishedWatch', set())
+                if enabled: watching.add(uid)
+                else: watching.discard(uid)
+                event = room.get('audioEvent')
+                if event and uid not in event['acknowledged']: event['acknowledged'].append(uid)
+                return self.respond({'ok': True, 'room': room_view(room, uid)})
+            if uid in room.get('finishedWatch', ()) and can_watch_finished(room.get('game'), seat) and path not in ('/api/leave', '/api/audio-ack'):
+                raise RuleError('观战中，请先回到玩家视角。')
             if path == '/api/play-preview':
                 g = room['game']
                 if not g or g.phase != 'play' or seat in g.finished or room['players'][seat].get('autoplay'):
@@ -833,6 +851,7 @@ class Handler(BaseHTTPRequestHandler):
                 room.pop('idleWait', None)
                 room.pop('modelSessions', None)
                 room.pop('openingVoices', None)
+                room.pop('finishedWatch', None)
                 room['settled'] = False; room['matchId'] = secrets.token_hex(16)
                 STATS.start(room)
                 queue_audio(room, [{'effect': 'deal'}, {'voice': 'deal'}])

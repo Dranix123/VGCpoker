@@ -45,7 +45,7 @@ test('play and pass respect turn, priority window and free lead while preserving
   const play={},pass={},g={mode:'basic',phase:'play',turn:scenario==='other-turn'?1:0,last:{},lastSeat:1,response:scenario==='priority-response'?{}:null};
   if(scenario==='priority-response')g.turn=1;
   if(scenario==='free-lead')g.last=null;
-  if(scenario==='other-clock')g.priorityClock={seat:1};
+  if(scenario==='other-clock')g.priorityClock={mine:false};
   const selectedCard={dataset:{card:'card'},classList:{toggle(_,on){selectedCard.selected=on;}},setAttribute(){}};
   const ctx={state:{room:{mode:'basic',seat:0,game:g,players:[{}],audioWaiting:scenario==='narrating'}},selected:new Set(['card']),$:s=>s==='[data-action="play"]'?play:s==='[data-action="pass"]'?pass:null,$$:()=>[selectedCard],Node:{TEXT_NODE:3}};
   vm.createContext(ctx);vm.runInContext(fn+'selectionUpdate();',ctx);

@@ -47,14 +47,14 @@ test('current player keeps their previous play underneath the in-seat status',()
     assert.ok(html.includes('旧出牌'));
   }
 });
-test('single-player priority renders at the responder instead of the next seat',()=>{
+test('priority hides the responding seat on the board',()=>{
   const start=source.indexOf('const playStatus=');
   const expression=source.slice(start,source.indexOf('    const own=',start));
   for(const s of [0,2]){
-    const context={g:{phase:'play',turn:2,priorityResponder:0},s,played:null,playNumber:1};
+    const context={g:{phase:'play',turn:2,priorityWaiting:true},s,played:null,playNumber:1};
     vm.createContext(context);
     const html=vm.runInContext(expression+'\nplayedCards',context);
-    assert.equal(html.includes('优先管牌'),s===0);
+    assert.ok(!html.includes('优先管牌'));
     assert.ok(!html.includes('出牌中...'));
   }
 });

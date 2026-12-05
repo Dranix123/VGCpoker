@@ -994,7 +994,8 @@ class ConveyorRound(Game):
                 destination = ring[(i + step) % len(ring)]
                 fixed = fixed_hands[destination]
                 self.hands[destination] = fixed + [c for c in before[source] if c not in fixed_hands[source]]
-            self.bottom_cards([card for card in self.discard if card['rank'] != 18])
+            eligible = [card for card in self.discard if card['rank'] != 18]
+            self.bottom_cards(random.sample(eligible, len(eligible) // 2))
             for s in ring:
                 received = self.hands[s][:]; self.hands[s] = []
                 self.receive(s, received, mirror=False, exchange=True)
@@ -1227,6 +1228,7 @@ class ConveyorRound(Game):
                     ids_set = set(ids); self.discard = [c for c in self.discard if c['id'] not in ids_set]
                     self.receive(seat, chosen)
                     self.announce(self.name(seat) + ('买入' if kind == 'buy' else '拾取') + '、'.join(map(card_name, chosen)) + '。')
+                    if kind == 'buy': self.open_priority()
                 if kind == 'scavenge': self.skip_action(seat)
         elif kind == 'stash':
             cards = self.select(seat, ids); self.take(seat, cards, 'zone', mirror=False)
@@ -1534,12 +1536,14 @@ class ConveyorGame:
             if move: return {**move, 'actor':actor}
         return None
 
-    def view(self, seat):
+    def view(self, seat, priority_actor=None):
         self.sync_players()
         actor = self.actor(seat, None if self.core.phase in ('setup', 'rps') else self.focus[seat]) if seat is not None else None
         if seat is not None and self.core.pending and self.core.owners[self.core.pending[0]['seat']] == seat: actor = self.core.pending[0]['seat']
         if seat is not None and self.core.priority and actor not in self.core.priority['pending']:
             actor = next((s for s in self.core.priority['pending'] if self.core.owners[s] == seat), actor)
+        if priority_actor is not None and not self.core.pending:
+            actor = priority_actor
         view = self.core.view(actor)
         c = self.core
         view.update(mode='conveyor', turn=c.owners[c.turn], finished=c.complete_owners, winner=self.winner,

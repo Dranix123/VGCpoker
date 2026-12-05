@@ -368,8 +368,9 @@ class ServerIntegration(unittest.TestCase):
                     players=game.players, options={}, revision=1, host=game.players[0]['id'])
         server.ROOMS[room['code']] = room
         view = server.room_view(room,game.players[0]['id'])['game']
-        self.assertEqual(view['priorityResponder'],0)
-        self.assertEqual(view['priorityResponseActor'],0)
+        self.assertTrue(view['priorityWaiting'])
+        self.assertEqual(view['conveyor']['actor'],0)
+        self.assertNotIn('priorityResponder',view)
         self.assertEqual(view['response']['moves'][0]['action'],'dot')
         server.perform_game_action(room,0,{'action':'pass','actor':0})
         with patch('server.time.sleep',side_effect=[None,RuntimeError('stop loop')]):
@@ -426,7 +427,13 @@ class ServerIntegration(unittest.TestCase):
         code=self.new_room('basic',4);self.request(self.clients[0],'start',{})
         room=server.ROOMS[code];g=room['game'];g.phase='play';g.priority={'pending':[1,2],'bots':[]}
         server.update_priority_clock(room)
-        self.assertEqual(server.room_view(room,self.users[3]['id'])['game']['priorityClock']['seat'],1)
+        other=server.room_view(room,self.users[3]['id'])['game']
+        owner=server.room_view(room,self.users[1]['id'])['game']
+        self.assertFalse(other['priorityClock']['mine'])
+        self.assertTrue(owner['priorityClock']['mine'])
+        self.assertEqual(set(other['priorityClock']),{'mine','paused','remaining'})
+        self.assertIsNone(other['priority'])
+        self.assertIsNone(other['response'])
         room['priorityClock']['expires']=0;server.update_priority_clock(room)
         self.assertNotIn(1,g.priority['pending'])
         room['single']=True;server.update_priority_clock(room)
@@ -552,7 +559,12 @@ class ServerIntegration(unittest.TestCase):
         g.phase='play';g.core.pending=[];g.core.turn=0
         g.core.priority={'pending':[1],'bots':[]}
         server.update_priority_clock(room)
-        self.assertEqual(server.room_view(room,self.users[3]['id'])['game']['priorityClock']['actor'],1)
+        own=server.room_view(room,self.users[0]['id'])['game']
+        other=server.room_view(room,self.users[3]['id'])['game']
+        self.assertTrue(own['priorityClock']['mine'])
+        self.assertEqual(own['conveyor']['actor'],1)
+        self.assertNotIn('actor',other['priorityClock'])
+        self.assertFalse(other['priorityClock']['mine'])
         with self.assertRaisesRegex(server.RuleError,'等待优先'):
             server.perform_game_action(room,0,{'action':'pass','actor':0})
         room['priorityClock']['expires']=0;server.update_priority_clock(room)
@@ -808,6 +820,35 @@ class ServerIntegration(unittest.TestCase):
         before=room['revision'];self.assertEqual(self.request(viewer,'leave',{})[0],200)
         self.assertEqual(room['revision'],before);self.assertIsNotNone(room['game'])
         self.assertIsNone(self.request(viewer,'state')[1]['room'])
+
+    def test_finished_player_can_watch_until_round_end_without_leaving_their_seat(self):
+        from test_engine import cards
+        code=self.new_room('standard',4)
+        first=self.clients[0]
+        self.request(first,'start',{})
+        room=server.ROOMS[code];g=room['game']
+        g.phase='play';g.turn=0
+        g.hands=[cards(ranks,prefix=str(s)) for s,ranks in enumerate(([4],[7,8],[6],[9,10]))]
+        self.assertEqual(self.request(first,'watch-finished',{'enabled':True})[0],400)
+        self.assertEqual(self.request(first,'action',{'action':'auto','ids':['00'],'revision':room['revision']})[0],200)
+        status,data=self.request(first,'watch-finished',{'enabled':True})
+        self.assertEqual(status,200)
+        watching=data['room']
+        self.assertTrue(watching['spectator'])
+        self.assertTrue(watching['finishedWatch'])
+        self.assertEqual(watching['viewSeat'],0)
+        self.assertEqual(watching['game']['publicHands'],g.public_hands())
+        self.assertEqual(self.request(first,'action',{'action':'pass','revision':room['revision']})[0],400)
+        self.assertFalse(self.request(first,'watch-finished',{'enabled':False})[1]['room']['spectator'])
+        self.assertTrue(self.request(first,'watch-finished',{'enabled':True})[1]['room']['spectator'])
+        self.request(self.clients[3],'action',{'action':'pass','revision':room['revision']})
+        self.assertEqual(self.request(self.clients[2],'action',{'action':'auto','ids':['20'],'revision':room['revision']})[0],200)
+        final=self.request(first,'state')[1]['room']
+        self.assertEqual(final['game']['phase'],'over')
+        self.assertFalse(final['spectator'])
+        self.assertEqual(final['seat'],0)
+        self.assertEqual(len(room['players']),4)
+        self.assertTrue(room['rated'])
 
     def test_watch_permissions_closed_rooms_and_practice_rooms(self):
         host,viewer=self.clients[:2]

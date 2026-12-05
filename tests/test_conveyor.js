@@ -153,9 +153,9 @@ test('judgment asks for a draw judgment without a hand picker',()=>{
 });
 
 test('priority countdown occupies its actor area and suspends ordinary turn marker',()=>{
- const html=table(false,false,{priorityClock:{seat:0,actor:1,remaining:4}});
+ const html=table(false,false,{priorityWaiting:true,priorityClock:{mine:true,remaining:4}});
  assert.equal((html.match(/priority-clock/g)||[]).length,1);
- assert.ok(html.includes('优先管牌 4 秒'));
+ assert.ok(html.includes('优先管牌 · 4 秒'));
  assert.ok(!html.includes('出牌中...'));
 });
 

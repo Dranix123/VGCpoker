@@ -1096,3 +1096,5 @@ footer{gap:24px}
 .seat-play>.playing:has(+*){margin-bottom:3px}
 .hand .card[data-split-declaration] .effective-rank{display:none}
 .hand .card[data-split-declaration]::before{content:attr(data-split-declaration);position:absolute;bottom:3px;left:3px;z-index:2;background:var(--panel);color:var(--ink);font-size:10px;font-weight:700;white-space:nowrap}
+#view .hand .ascended-rank{top:auto;right:auto;bottom:3px;left:3px;padding:1px 3px;border:0;border-radius:3px;background:#dcefe7;color:#195649;font:700 clamp(8px,1.1vw,12px)/1.25 var(--sans)}
+.table-center .priority-clock{margin-inline:auto}

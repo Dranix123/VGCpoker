@@ -113,8 +113,12 @@ function card(c, interactive=false, g=null) {
   const red = c.suit==='H'||c.suit==='D'||c.rank===17;
   const wild = g && !['landlord','basic'].includes(g.mode) && c.suit==='S' && c.rank===14;
   const urgentUses=g?.mode==='conveyor'&&((c.effective??c.rank)===18||c.urgentUses)?c.urgentUses||0:null;
-  const label = `${ranks[c.rank]}${suits[c.suit]}`+(urgentUses===null?'':`，已使用 ${urgentUses} 次${urgentUses>=3?'，下次必须轮换销毁':''}`);
-  return `<${interactive?'button':'div'} class="card ${red?'red':''} ${c.rank>=16?'joker':''} ${selected.has(c.id)&&interactive?'selected':''} ${wild?'wild':''} ${g&&g.mode!=='landlord'&&c.rank===g.main?'main-card':''}" ${interactive?`data-card="${esc(c.id)}" aria-pressed="${selected.has(c.id)}" aria-label="${esc(label)}${wild?'，混子':''}"`:''}><span class="card-rank">${ranks[c.rank]}</span><span class="card-suit">${c.rank>=16?'':suits[c.suit]}</span><span class="card-center">${c.rank>=16?(c.rank===18?'↗':'✦'):suits[c.suit]}</span>${c.effective&&c.effective!==c.rank?`<span class="effective-rank">→ ${g?.mode==='conveyor'&&c.effective===g.main?'主':''}${ranks[c.effective]}</span>`:''}${urgentUses===null?'':`<span class="urgent-count" title="${esc(label)}">${urgentUses}/3</span>`}<span class="card-bottom">${ranks[c.rank]}${suits[c.suit]}</span></${interactive?'button':'div'}>`;
+  const changed=c.effective!=null&&c.effective!==c.rank;
+  const ascended=changed&&g?.conveyor?.skill==='ascend';
+  const effectiveLabel=(g?.mode==='conveyor'&&c.effective===g.main?'主':'')+ranks[c.effective];
+  const rankMark=changed?`<span class="effective-rank${ascended?' ascended-rank':''}">${ascended?'':'→ '}${effectiveLabel}</span>`:'';
+  const label = `${ranks[c.rank]}${suits[c.suit]}`+(changed?'，实际点数 '+effectiveLabel:'')+(urgentUses===null?'':`，已使用 ${urgentUses} 次${urgentUses>=3?'，下次必须轮换销毁':''}`);
+  return `<${interactive?'button':'div'} class="card ${red?'red':''} ${c.rank>=16?'joker':''} ${selected.has(c.id)&&interactive?'selected':''} ${wild?'wild':''} ${g&&g.mode!=='landlord'&&c.rank===g.main?'main-card':''}" ${interactive?`data-card="${esc(c.id)}" aria-pressed="${selected.has(c.id)}" aria-label="${esc(label)}${wild?'，混子':''}"`:''}><span class="card-rank">${ranks[c.rank]}</span><span class="card-suit">${c.rank>=16?'':suits[c.suit]}</span><span class="card-center">${c.rank>=16?(c.rank===18?'↗':'✦'):suits[c.suit]}</span>${rankMark}${urgentUses===null?'':`<span class="urgent-count" title="${esc(label)}">${urgentUses}/3</span>`}<span class="card-bottom">${ranks[c.rank]}${suits[c.suit]}</span></${interactive?'button':'div'}>`;
 }
 function render() {
   const u=state.user,r=state.room,g=r?.game;
@@ -166,7 +170,6 @@ function render() {
     if(message)hand.insertAdjacentHTML('afterbegin',`<p class="action-status" role="status">${message}</p>`);
   }
   if(r?.mode==='conveyor')conveyorAfterRender();
-  if(g?.priorityClock&&g.priorityClock.seat!==r.seat)$$('[data-action]').filter(b=>b.dataset.action==='pass'||b.dataset.action==='play'&&!g.conveyor).forEach(b=>b.disabled=true);
   if(r?.audioWaiting){
     const actions=new Set(['start','play','pass','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return','gift-player']);
     $$('[data-action]').filter(b=>actions.has(b.dataset.action)).forEach(b=>b.disabled=true);
@@ -219,7 +222,17 @@ function settingsScreen(){
 function showSettingsModal(){showModal('settings',settingsScreen(),'SETTINGS');mountPlaytest($('#modal #playtest-panel'));}
 function navigate(next){screen=next;renderedKey='';render();window.scrollTo({top:0});}
 
-function roomHeading(r,playing=false,history=''){const g=r.game;const promoted=g&&Object.values(g.promotions).includes(g.main);const mainBadge=playing&&r.mode!=='landlord'?`<span class="main-indicator">主牌 <b>${ranks[g.main]}</b>${promoted?' · 升变':''}</span>`:'';if(r.replay)return mainBadge?`<div class="replay-main">${mainBadge}</div>`:'';return `<div class="room-heading"><div><h1>${esc(names[r.mode])}<span class="muted"> · ${r.spectator?'观战':playing?'对局':'准备室'}</span></h1>${mainBadge}</div><div class="room-heading-actions">${history}<button class="room-number" data-action="copy"><small>房间号</small>${r.code} <small>⧉</small></button><button class="secondary room-exit" data-short-label="${r.spectator?'退出':playing&&g.phase!=='over'?'结束':'离开'}" data-action="${playing&&r.game.phase!=='over'&&!r.spectator?'resign':'leave'}">${r.spectator?'退出观战':playing&&r.game.phase!=='over'?(r.single?'结束本局':'返回大厅'):'离开房间'} ↗</button>${playing&&r.game.phase!=='over'&&!r.spectator&&r.canLeave?'<button class="text-button" data-action="leave">离开房间 ↗</button>':''}</div></div>`;}
+function roomHeading(r,playing=false,history=''){
+  const g=r.game;
+  const promoted=g&&Object.values(g.promotions).includes(g.main);
+  const mainBadge=playing&&r.mode!=='landlord'?`<span class="main-indicator">主牌 <b>${ranks[g.main]}</b>${promoted?' · 升变':''}</span>`:'';
+  if(r.replay)return mainBadge?`<div class="replay-main">${mainBadge}</div>`:'';
+  const active=playing&&g.phase!=='over';
+  const action=r.finishedWatch?'resume-finished':active&&!r.spectator?'resign':'leave';
+  const short=r.spectator?'退出':active?'结束':'离开';
+  const label=r.spectator?'退出观战':active?(r.single?'结束本局':'返回大厅'):'离开房间';
+  return `<div class="room-heading"><div><h1>${esc(names[r.mode])}<span class="muted"> · ${r.spectator?'观战':playing?'对局':'准备室'}</span></h1>${mainBadge}</div><div class="room-heading-actions">${history}<button class="room-number" data-action="copy"><small>房间号</small>${r.code} <small>⧉</small></button><button class="secondary room-exit" data-short-label="${short}" data-action="${action}">${label} ↗</button>${active&&!r.spectator&&r.canLeave?'<button class="text-button" data-action="leave">离开房间 ↗</button>':''}</div></div>`;
+}
 function waiting(r) {
   if(r.mode==='conveyor')return conveyorWaiting(r);
   if(r.spectator)return roomHeading(r)+`<div class="prep-room">${preparationSeats(r)}<p>等待房主开始</p></div>`;
@@ -230,7 +243,7 @@ function waiting(r) {
 }
 function table(r,g) {
   if(r.mode==='conveyor')return conveyorTable(r,g);
-  const me=r.seat??0;
+  const me=r.seat??r.viewSeat??0;
   let ownProfile='';
   const positions=r.capacity===3?['bottom','left','right']:['bottom','left','top','right'];
   const seats=r.players.map((p,s)=>{
@@ -239,10 +252,10 @@ function table(r,g) {
     const role=g.mode==='landlord'&&g.landlord!=null?(g.landlord===s?'地主':'农民'):'';
     const played=g.seatPlays?.[s]||(!g.seatPlays&&g.lastSeat===s?{...g.last,order:1}:null);
     const playNumber=g.playNumber??1;
-    const playStatus=g.phase==='play'&&g.priorityClock?.seat===s?`<div class="playing priority-clock" role="status">${r.replay?'优先管牌':g.priorityClock.paused?'优先管牌 · 计时暂停':'优先管牌 '+g.priorityClock.remaining+' 秒'}</div>`:g.phase==='play'&&g.priorityResponder===s?'<div class="playing priority-clock" role="status">优先管牌</div>':g.phase==='play'&&!g.priorityClock&&g.priorityResponder==null&&g.turn===s?'<div class="playing" role="status">出牌中...</div>':'';
+    const playStatus=g.phase==='play'&&!g.priorityWaiting&&g.turn===s?'<div class="playing" role="status">出牌中...</div>':'';
     const playedCards=['setup','rps'].includes(g.phase)?`<div class="seat-play opening-display">${openingDisplay(g,g.reveals.includes(s),g.ready.includes(s))}</div>`:played||playStatus?`<div class="seat-play ${played&&!played.passed&&played.order===playNumber?'latest':played&&!playStatus?'older':''}">${playStatus}${played?seatPlayCards(played,g):''}</div>`:'';
     const own=!r.spectator&&!r.replay&&s===r.seat;
-    const turn=['play','bid'].includes(g.phase)&&(g.priorityClock?.seat??g.priorityResponder??g.turn)===s;
+    const turn=['play','bid'].includes(g.phase)&&!g.priorityWaiting&&g.turn===s;
     const portrait=`<div class="seat-portrait">${playerAvatar(p,s)}${role?`<small class="seat-role">${role}</small>`:''}</div>`;
     const meta=`<div class="seat-meta">${g.urgentLast.includes(s)?'急牌末名':g.phase==='over'&&g.counts[s]>0?'剩 '+g.counts[s]+' 张':finish>=0?'第 '+(finish+1)+' 名':g.counts[s]+' 张牌'}${p.autoplay?'<span class="autoplay-status">托管中</span>':''}${!p.connected?' · 离线':''}</div>`;
     if(own)ownProfile=`<div class="own-player ${turn?'turn':''}" data-own-seat="${s}">${portrait}${meta}</div>`;
@@ -268,6 +281,7 @@ function table(r,g) {
   else if(g.phase==='play') center=g.mode==='landlord'&&!g.last&&g.bottom.length?`<div class="bottom-cards">${g.bottom.map(c=>`<span class="mini-card ${['H','D'].includes(c.suit)?'red':''}">${ranks[c.rank]}${suits[c.suit]}</span>`).join('')}</div>`:'';
   else center='<div class="table-prompt">本局已结束</div>';
   if(r.spectator&&!['setup','rps','over'].includes(g.phase)&&!(r.replay&&g.phase==='play'))center=['bid','tribute'].includes(g.phase)?'<div class="table-prompt">'+({bid:'正在叫分',tribute:'进贡中'})[g.phase]+'</div>':'';
+  if(g.phase==='play'&&g.priorityWaiting)center=priorityStatus(g);
   const canPlay=!r.spectator&&g.phase==='play'&&!g.finished.includes(me)&&!r.players[me].autoplay;
   const canReturn=!r.spectator&&!r.players[me].autoplay&&g.phase==='tribute'&&g.tribute.stage==='return'&&g.tribute.offers.some(o=>o.recipient===me&&!o.returned);
   const remainingHands=g.remainingHands?`<div class="settlement-hands">${g.remainingHands.map((hand,s)=>`<section class="settlement-hand"><h3>${esc(r.players[s].name)} <small>剩余 ${hand.length} 张</small></h3><div class="settlement-cards">${hand.length?hand.map(c=>`<span class="settlement-card ${['H','D'].includes(c.suit)||c.rank===17?'red':''}">${ranks[c.rank]}${suits[c.suit]}</span>`).join(''):'<span class="muted">已出完</span>'}</div></section>`).join('')}</div>`:'';
@@ -284,6 +298,11 @@ function table(r,g) {
 }
 
 function showHandButton(r,g){return g.phase!=='over'?`<button class="secondary" data-action="show-hand" ${(g.publicHands||[]).some(h=>h.owner===r.seat)?'disabled':''}>${(g.publicHands||[]).some(h=>h.owner===r.seat)?'已明牌':'明牌'}</button>`:'';}
+function priorityStatus(g){
+  const clock=g.priorityClock;
+  const suffix=clock&&!clock.paused?' · '+clock.remaining+' 秒':'';
+  return `<div class="playing priority-clock" role="status">优先管牌${suffix}</div>`;
+}
 function openingCountdown(g){
   const clock=g.openingClock;
   return clock?`<p class="opening-clock">${clock.waiting?'发牌或播报中':clock.remaining+' 秒'}</p>`:'';
@@ -341,7 +360,7 @@ async function openPlayerProfile(r,seat){
 function tableKey(r){return r.code+'/'+r.matchId;}
 function handTools(r){
   const autoplay=!!r.players[r.seat]?.autoplay;
-  const control=r.game?.phase==='over'?'':`<button class="secondary" data-action="autoplay" aria-pressed="${autoplay}">${autoplay?'取消托管':'托管'}</button>`;
+  const control=r.canWatchFinished?'<button class="secondary" data-action="watch-finished">本局转观战</button>':r.game?.phase==='over'?'':`<button class="secondary" data-action="autoplay" aria-pressed="${autoplay}">${autoplay?'取消托管':'托管'}</button>`;
   return control+'<button class="secondary chat-button" data-action="chat-menu" aria-haspopup="dialog">发言</button><button class="secondary table-tools-button" data-action="table-tools" aria-haspopup="dialog">更多</button>';
 }
 function actionDock(options=''){
@@ -456,14 +475,14 @@ function updateActionFeedback(r,g,canAct,canUrgent){
   const feedback=$('.action-feedback');
   if(!feedback)return;
   const clock=g.priorityClock;
-  const ownsClock=clock?.seat===r.seat&&(!g.conveyor||clock.actor===g.conveyor.actor);
+  const ownsClock=clock?.mine;
   const special=g.response?.moves?.[0]?.label;
   const yourTurn=g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor);
   const banned=!!g.conveyor?.resources?.ban;
   let turnLabel;
   if(ownsClock)turnLabel=(special?'可'+special:'优先管牌')+' · '+(clock.paused?'计时暂停':clock.remaining+' 秒');
-  else if(clock)turnLabel=r.players[clock.seat].name+' · 优先管牌';
-  else if(g.priorityResponder===r.seat)turnLabel='轮到你 · '+(special?'可'+special:'优先管牌')+'，可选择不出';
+  else if(clock)turnLabel='等待优先管牌';
+  else if(g.priorityWaiting)turnLabel=g.response?'轮到你 · '+(special?'可'+special:'优先管牌')+'，可选择不出':'等待优先管牌';
   else if(yourTurn)turnLabel=banned?'轮到你 · 禁手':g.conveyor?.mustScavenge?'轮到你 · 取牌并跳过':special?'轮到你 · 可'+special:g.last&&g.lastSeat!==(g.conveyor?.actor??r.seat)?'轮到你 · 跟牌':'轮到你 · 自由出牌';
   else if(special&&canAct)turnLabel='可'+special;
   else turnLabel=r.players[g.turn].name+' · 出牌中';
@@ -515,10 +534,10 @@ function selectionUpdate(){
  if(state.room?.mode==='conveyor')conveyorAfterRender();
  $$('.hand .card').forEach(b=>{b.classList.toggle('selected',selected.has(b.dataset.card));b.setAttribute('aria-pressed',selected.has(b.dataset.card));});
  const returned=$('[data-action="tribute-return"]');if(returned)returned.disabled=selected.size!==1||state.room.audioWaiting;
- const g=state.room.game,r=state.room,canAct=(!g.priorityClock||g.priorityClock.seat===r.seat&&(!g.conveyor||g.priorityClock.actor===g.conveyor.actor))&&(!!g.response||g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor));
+ const g=state.room.game,r=state.room,canAct=g.priorityClock?g.priorityClock.mine&&!!g.response:!!g.response||!g.priorityWaiting&&g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor);
  const pass=$('[data-action="pass"]');if(pass)pass.disabled=!!r.audioWaiting||r.players[r.seat].autoplay||!canAct||!g.response&&((!g.last||g.lastSeat===(g.conveyor?g.conveyor.actor:r.seat))&&!g.conveyor?.resources?.ban);
  const canUrgent=g.conveyor&&!g.conveyor.waiting&&!g.conveyor.resources?.ban&&urgentSelected();
- const btn=$('[data-action="play"]');if(btn)btn.disabled=(!canUrgent&&(!canAct||g.conveyor?.directPending&&!g.response||!!g.conveyor?.resources?.ban||g.conveyor?.mustScavenge||!!g.priority&&r.players.filter(p=>!p.bot).length===1&&!g.priority.pending.includes(r.seat)))||r.audioWaiting||r.players[r.seat].autoplay||!selected.size;
+ const btn=$('[data-action="play"]');if(btn)btn.disabled=(!canUrgent&&(!canAct||g.conveyor?.directPending&&!g.response||!!g.conveyor?.resources?.ban||g.conveyor?.mustScavenge))||r.audioWaiting||r.players[r.seat].autoplay||!selected.size;
  const hint=$('[data-action="hint"]');if(hint)hint.disabled=!!g.conveyor?.mustScavenge;
  const wildcardButton=$('[data-action="declare-wild"]');
  if(wildcardButton){
@@ -600,6 +619,7 @@ document.addEventListener('click',async e=>{
  case 'table-tools':showModal('table-tools',`<h2 class="modal-title">牌桌操作</h2><div class="table-tool-list">${showHandButton(state.room,state.room.game)}<button class="secondary" data-action="rules">玩法手册</button><button class="secondary" data-action="settings">设置</button></div>`);break;
  case 'autoplay':if(await mutation('autoplay',{enabled:!state.room.players[state.room.seat].autoplay})){selected.clear();wildcardMap={};renderedKey='';render();}break;
  case 'match':requireUser(async()=>{await mutation('match',{mode:b.dataset.mode});});break;
+ case 'watch-finished':case 'resume-finished':await mutation('watch-finished',{enabled:action==='watch-finished'});break;
  case 'watch':{const input=$('#join-code');if(input.reportValidity())requireUser(async()=>{await mutation('watch',{code:input.value});});break;}
  case 'show-hand':if(await mutation('show-hand',{})&&modalKind==='table-tools')closeModal();break;
  case 'chat-menu':showModal('chat',`<h2 class="modal-title">发言</h2><div class="chat-choices">${(state.features?.chatPhrases||[]).map(text=>`<button class="secondary" data-action="chat-send" data-text="${esc(text)}">${esc(text)}</button>`).join('')}</div>`);break;
