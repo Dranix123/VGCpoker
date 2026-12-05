@@ -847,12 +847,12 @@ footer{gap:24px}
 .score-scroll{overflow:auto;overscroll-behavior:contain;padding:20px}
 .score-sheet .result-banner{border:0;background:none;margin:0;padding:0}
 .score-sheet .result-banner h2{font-size:clamp(25px,3vw,40px)}
-.score-sheet .conveyor-bot-skills{margin:14px auto 0}
 .score-sheet .round-actions{
   position:static;transform:none;width:100%;max-width:none;justify-content:center;border-width:1px 0 0;
   border-radius:0;box-shadow:none;margin:0;padding:9px;
 }
 .score-sheet .round-actions button{min-height:44px}
+.round-wait{align-self:center;text-align:center}
 .round-over main{padding-bottom:env(safe-area-inset-bottom)}
 
 @media(min-width:721px), (orientation:landscape){

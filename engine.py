@@ -452,8 +452,9 @@ class Game:
                     action = special
         if action == 'pass' and self.priority and seat in self.priority['pending']:
             last = self.last
+            ordinary_pass = seat == self.turn and self.last_seat != seat and not self.priority_paused()
             self.action(seat, 'priority-decline')
-            if seat != self.turn or self.last_seat == seat: return
+            if not ordinary_pass: return
             window = self.priority; self.priority = None
             self.action(seat, 'pass')
             if self.last is last: self.priority = window

@@ -281,6 +281,40 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual(self.request(first,'leave',{})[0],200)
         self.assertNotIn(one['room']['code'],server.ROOMS)
 
+    def test_reserved_round_keeps_guests_and_recovers_a_departed_seat(self):
+        from test_engine import cards
+        code = {'code': '001255'}
+        host, peer = self.clients[:2]
+        for client in self.clients:
+            self.assertEqual(self.request(client, 'join', code)[0], 200)
+        self.assertEqual(self.request(host, 'start', {})[0], 200)
+        room = server.ROOMS['001255']
+        match = room['matchId']
+        game = room['game']
+        game.phase = 'play'; game.turn = 0
+        game.hands = [cards(ranks, prefix=str(s)) for s, ranks in enumerate(([4], [7, 8], [6], [9, 10]))]
+        self.assertEqual(self.request(peer, 'leave', {})[0], 200)
+        self.assertEqual(self.request(peer, 'join', code)[0], 400)
+        for seat, move in ((0, {'action': 'auto', 'ids': ['00']}), (3, {'action': 'pass'}),
+                           (2, {'action': 'auto', 'ids': ['20']})):
+            status, data = self.request(self.clients[seat], 'action', {**move, 'revision': room['revision']})
+            self.assertEqual(status, 200, data)
+        self.assertEqual(game.phase, 'over')
+        for seat in (0, 2, 3):
+            view = self.request(self.clients[seat], 'state')[1]['room']
+            self.assertEqual((view['seat'], view['matchId'], view['game']['phase']), (seat, match, 'over'))
+        status, data = self.request(peer, 'join', code)
+        self.assertEqual(status, 200, data)
+        self.assertEqual((data['room']['seat'], data['room']['matchId']), (1, match))
+        self.assertFalse(data['room']['players'][1]['autoplay'])
+        self.assertEqual(self.request(host, 'start', {})[0], 200)
+        self.assertNotEqual(room['matchId'], match)
+        self.assertEqual(self.request(peer, 'leave', {**code, 'matchId': match})[0], 400)
+        for seat, client in enumerate(self.clients):
+            view = self.request(client, 'state')[1]['room']
+            self.assertEqual((view['seat'], view['matchId']), (seat, room['matchId']))
+            self.assertFalse(view['spectator'])
+
     def test_reserved_host_leaves_during_game_and_logs_out(self):
         first,second=self.clients[:2]
         self.request(first,'join',{'code':'001255'})
@@ -499,6 +533,48 @@ class ServerIntegration(unittest.TestCase):
         self.assertTrue(game.seat_plays[3]['passed'])
         self.assertIn('3：不出。',game.log)
 
+    def test_priority_and_natural_turn_do_not_share_a_pass(self):
+        from test_engine import cards
+        from test_conveyor import ConveyorRules
+        for mode in ('basic', 'standard', 'trio', 'conveyor'):
+            with self.subTest(mode=mode):
+                count = 3 if mode == 'trio' else 4
+                natural = count - 1
+                hands = [[5, 8], [8, 10], [6, 7], [6, 7]][:count]
+                hands[natural] = [5, 5, 9]
+                if mode == 'conveyor':
+                    fixture = ConveyorRules()
+                    game = fixture.game(*['anchor'] * 4)
+                    core = fixture.table(game, hands)
+                    for player in game.players: player['bot'] = False
+                    game.sync_players()
+                    pile_size = len(core.pile)
+                else:
+                    game = core = Game(mode, [dict(id=i, name=str(i)) for i in range(count)])
+                    core.hands = [cards(hand, prefix=str(i)) for i, hand in enumerate(hands)]
+                core.phase = 'play'; core.turn = 0; core.interactive = True
+                room = dict(mode=mode, game=game, players=game.players, revision=0)
+                actor = {'actor': natural} if mode == 'conveyor' else {}
+                server.perform_game_action(room, 0, {'action': 'play', 'ids': [core.hands[0][0]['id']]})
+                self.assertIn(natural, core.priority['pending'])
+                self.assertEqual(core.turn, natural)
+                server.update_priority_clock(room)
+                self.assertNotIn('priorityClock', room)
+                old_audio = room['audioEvent']
+                if mode == 'basic':
+                    room['priorityClock'] = dict(key=(None, core.play_number, natural), seat=natural, actor=natural)
+                    server.perform_game_action(room, natural, {'action': 'pass'})
+                    server.update_priority_clock(room)
+                else:
+                    server.perform_game_action(room, natural, {'action': 'priority-decline', **actor})
+                self.assertEqual(core.turn, natural)
+                self.assertIsNone(core.seat_plays[natural])
+                self.assertIs(room['audioEvent'], old_audio)
+                if mode == 'conveyor': self.assertEqual(len(core.pile), pile_size - 1)
+                server.perform_game_action(room, natural, {'action': 'auto', 'ids': [core.hands[natural][2]['id']], **actor})
+                self.assertEqual(core.last_seat, natural)
+                self.assertEqual(core.last['ranks'], [9])
+
     def test_suitmark_selected_suit_reaches_the_game_through_http(self):
         from conveyor import ConveyorGame
         code=self.new_room('basic',4);room=server.ROOMS[code]
@@ -569,6 +645,7 @@ class ServerIntegration(unittest.TestCase):
             server.perform_game_action(room,0,{'action':'pass','actor':0})
         room['priorityClock']['expires']=0;server.update_priority_clock(room)
         self.assertFalse(g.core.priority)
+        self.assertEqual(server.room_view(room,self.users[0]['id'])['game']['conveyor']['actor'],0)
 
     def test_buy_logs_the_card_and_preserves_private_gain_voice(self):
         from conveyor import ConveyorGame
@@ -1413,12 +1490,13 @@ class ServerIntegration(unittest.TestCase):
             actor=next(s for s,o in enumerate(c.owners) if o==owner)
             c.hands[actor]=[];c.finish(actor)
         self.assertTrue(c.round_complete)
+        self.assertEqual(self.request(client,'prepare-next',{'matchId':room['matchId']})[0],200)
         status,data=self.request(client,'start',{})
         self.assertEqual(status,200,data)
         self.assertEqual(room['game'].scores,[0,0,0,0]);self.assertEqual(room['game'].main,3)
         self.assertIsNone(room['game'].first)
 
-    def test_conveyor_first_out_room_can_start_a_new_round_immediately(self):
+    def test_conveyor_first_out_room_can_change_skill_before_the_new_round(self):
         client=self.clients[0]
         _,data=self.request(client,'create',{'mode':'conveyor','single':True,'options':{'firstOutEndsRound':True}})
         self.assertTrue(data['room']['options']['firstOutEndsRound'])
@@ -1433,12 +1511,54 @@ class ServerIntegration(unittest.TestCase):
         self.assertTrue(game['roundComplete'])
         self.assertEqual(game['conveyor']['gradeChanges'],[2,0,0,0])
         self.assertEqual(game['winner'],[0])
+        status,data=self.request(client,'prepare-next',{'matchId':room['matchId']})
+        self.assertEqual(status,200,data)
+        self.assertIsNone(data['room']['game'])
+        self.assertEqual(self.request(client,'skill',{'skill':'money'})[0],200)
         status,data=self.request(client,'start',{})
         self.assertEqual(status,200,data)
         self.assertTrue(data['room']['options']['firstOutEndsRound'])
         self.assertIsNone(room['game'].first)
         self.assertEqual(room['game'].scores,[0,0,0,0])
         self.assertEqual(room['game'].main,3)
+        self.assertEqual(room['game'].core.skills[0],'money')
+
+    def test_conveyor_guests_return_to_preparation_and_keep_grades_after_skill_changes(self):
+        host, guest = self.clients[:2]
+        _, data = self.request(host, 'create', {'mode': 'conveyor', 'options': {'skillDlc': [3]}})
+        code = data['room']['code']
+        self.assertEqual(self.request(guest, 'join', {'code': code})[0], 200)
+        for client in (host, guest): self.assertEqual(self.request(client, 'skill', {'skill': 'anchor'})[0], 200)
+        for _ in range(2): self.assertEqual(self.request(host, 'bot', {})[0], 200)
+        self.assertEqual(self.request(host, 'start', {})[0], 200)
+        room = server.ROOMS[code]
+        match = room['matchId']
+        core = room['game'].core
+        core.phase = 'play'; core.pending = []; core.play_number = 1
+        for seat in (1, 0, 2):
+            core.resources[seat].update(turns=2, turnStart=2)
+            core.hands[seat] = []
+            core.finish(seat)
+        server.persist_result(room)
+        self.assertEqual(core.phase, 'over')
+        self.assertEqual(self.request(host, 'start', {})[0], 400)
+        self.assertEqual(self.request(guest, 'prepare-next', {'matchId': match})[0], 400)
+        status, data = self.request(host, 'prepare-next', {'matchId': match})
+        self.assertEqual(status, 200, data)
+        self.assertIsNone(data['room']['game'])
+        peer_view = self.request(guest, 'state')[1]['room']
+        self.assertEqual((peer_view['code'], peer_view['seat'], peer_view['game']), (code, 1, None))
+        self.assertEqual(peer_view['players'][1]['skill'], 'anchor')
+        self.assertEqual(self.request(guest, 'skill', {'skill': 'twins'})[0], 200)
+        self.assertEqual(self.request(host, 'skill', {'skill': 'leap', 'botSeat': 2})[0], 200)
+        status, data = self.request(host, 'start', {})
+        self.assertEqual(status, 200, data)
+        self.assertNotEqual(data['room']['matchId'], match)
+        self.assertEqual(data['room']['game']['phase'], 'draft')
+        self.assertEqual(data['room']['game']['scores'], [1, 2, 0, 0])
+        self.assertEqual(data['room']['game']['main'], 5)
+        self.assertEqual(data['room']['game']['openingFirst'], 1)
+        self.assertEqual([p['skill'] for p in data['room']['players'][:3]], ['anchor', 'twins', 'leap'])
 
     def test_conveyor_ending_practice_keeps_all_grades_and_no_winner(self):
         client=self.clients[0]

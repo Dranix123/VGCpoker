@@ -15,6 +15,29 @@ test('single and multiplayer flows expose an unlabeled room-number entrance',()=
     assert.ok(!html.includes('_alternate'));
   }
 });
+test('reserved-room guests see that their seat is kept at settlement',()=>{
+  const r={host:1,canLeave:true,single:false,spectator:false};
+  const context={r,state:{user:{id:2}}};vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('function roundActions('),source.indexOf('function settlement(')),context);
+  const guest=vm.runInContext('roundActions(r)',context);
+  assert.match(guest,/已留在房间，等待房主开局/);
+  assert.match(guest,/data-action="leave">离开房间/);
+  assert.doesNotMatch(guest,/data-action="start"|回到主菜单/);
+  context.state.user.id=1;
+  assert.match(vm.runInContext('roundActions(r)',context),/data-action="start"[^>]*>再来一局/);
+});
+test('conveyor settlement sends the room to preparation before the next game',()=>{
+  const r={mode:'conveyor',host:1,spectator:false};
+  const context={r,state:{user:{id:1}}};vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('function roundActions('),source.indexOf('function settlement(')),context);
+  const host=vm.runInContext('roundActions(r)',context);
+  assert.match(host,/data-action="prepare-next"[^>]*>准备下一局/);
+  assert.doesNotMatch(host,/data-action="start"/);
+  context.state.user.id=2;
+  const guest=vm.runInContext('roundActions(r)',context);
+  assert.match(guest,/等待房主返回准备室/);
+  assert.doesNotMatch(guest,/data-action="prepare-next"|data-action="start"/);
+});
 test('tribute is an unchecked option only for supported modes in either flow',()=>{
   for(const screen of ['single','create'])for(const mode of ['basic','standard','trio','landlord']){
     let html='';const context={screen,mode,state:{preferences:{}},names:{},esc:x=>x,showModal:(kind,content)=>{html=content;}};

@@ -171,7 +171,7 @@ function render() {
   }
   if(r?.mode==='conveyor')conveyorAfterRender();
   if(r?.audioWaiting){
-    const actions=new Set(['start','play','pass','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return','gift-player']);
+    const actions=new Set(['start','prepare-next','play','pass','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return','gift-player']);
     $$('[data-action]').filter(b=>actions.has(b.dataset.action)).forEach(b=>b.disabled=true);
   }
   if(r?.players[r.seat]?.autoplay){
@@ -187,7 +187,7 @@ function render() {
     target?.focus({preventScroll:true});
   }
   if(g && lastPhase!==g.phase){if(!lastPhase||lastPhase==='over'||['play','over'].includes(g.phase))window.scrollTo({top:0,behavior:'instant'});if(g.phase==='over'){clearTimeout(toastTimer);$('#toast').classList.remove('show');}if(lastPhase==='rps'&&g.phase==='play')toast('猜拳获胜：'+r.players[g.turn].name+'，先出牌。');hintMoves=[];hintIndex=0;lastPhase=g.phase;}
-  if(!g)lastPhase='';
+  if(!g){if(lastPhase==='over')window.scrollTo({top:0,behavior:'instant'});lastPhase='';}
   observePartyPlay(r);
   gameAudio.observe(r);
 
@@ -318,9 +318,17 @@ function rpsActions(r,g,eligible,submitted){
   const buttons=[['rock','石头'],['scissors','剪刀'],['paper','布']].map(([v,n])=>`<button class="secondary" data-action="rps" data-value="${v}">${n}</button>`).join('');
   return (report?`<p class="rps-feedback" role="status">${esc(report)}</p>`:'')+`<div class="phase-actions opening-actions">${buttons}</div>`;
 }
-function roundActions(r){return `<nav class="round-actions" aria-label="本局结束操作">${!r.spectator?`<button class="primary" data-action="start" ${r.host!==state.user.id?'disabled':''}>${r.host===state.user.id?'再来一局 →':'等待房主开局'}</button>`:''}<button class="secondary" data-action="leave">回到主菜单</button></nav>`;}
-function settlement(r,result,options=''){
-  return `<section class="result-stage" data-table="${esc(tableKey(r))}"><div class="score-sheet"><div class="score-scroll">${result}${options}</div>${roundActions(r)}</div></section>`;
+function roundActions(r){
+  const host=r.host===state.user.id;
+  const stay=r.canLeave&&!r.single&&!r.spectator;
+  const prepare=r.mode==='conveyor';
+  const wait=prepare?'等待房主返回准备室':stay?'已留在房间，等待房主开局':'等待房主开局';
+  const next=r.spectator?'':!host&&(prepare||stay)?`<span class="round-wait" role="status">${wait}</span>`:
+    `<button class="primary" data-action="${prepare?'prepare-next':'start'}" ${host?'':'disabled'}>${host?(prepare?'准备下一局 →':'再来一局 →'):wait}</button>`;
+  return `<nav class="round-actions" aria-label="本局结束操作">${next}<button class="secondary" data-action="leave">${stay?'离开房间':'回到主菜单'}</button></nav>`;
+}
+function settlement(r,result){
+  return `<section class="result-stage" data-table="${esc(tableKey(r))}"><div class="score-sheet"><div class="score-scroll">${result}</div>${roundActions(r)}</div></section>`;
 }
 function preparationSeats(r){
   const capacity=r.capacity||4, host=!r.spectator&&r.host===state.user?.id;
@@ -482,7 +490,7 @@ function updateActionFeedback(r,g,canAct,canUrgent){
   let turnLabel;
   if(ownsClock)turnLabel=(special?'可'+special:'优先管牌')+' · '+(clock.paused?'计时暂停':clock.remaining+' 秒');
   else if(clock)turnLabel='等待优先管牌';
-  else if(g.priorityWaiting)turnLabel=g.response?'轮到你 · '+(special?'可'+special:'优先管牌')+'，可选择不出':'等待优先管牌';
+  else if(g.priorityWaiting)turnLabel=g.response?'轮到你 · '+(special?'可'+special:'优先管牌'):'等待优先管牌';
   else if(yourTurn)turnLabel=banned?'轮到你 · 禁手':g.conveyor?.mustScavenge?'轮到你 · 取牌并跳过':special?'轮到你 · 可'+special:g.last&&g.lastSeat!==(g.conveyor?.actor??r.seat)?'轮到你 · 跟牌':'轮到你 · 自由出牌';
   else if(special&&canAct)turnLabel='可'+special;
   else turnLabel=r.players[g.turn].name+' · 出牌中';
@@ -534,8 +542,16 @@ function selectionUpdate(){
  if(state.room?.mode==='conveyor')conveyorAfterRender();
  $$('.hand .card').forEach(b=>{b.classList.toggle('selected',selected.has(b.dataset.card));b.setAttribute('aria-pressed',selected.has(b.dataset.card));});
  const returned=$('[data-action="tribute-return"]');if(returned)returned.disabled=selected.size!==1||state.room.audioWaiting;
- const g=state.room.game,r=state.room,canAct=g.priorityClock?g.priorityClock.mine&&!!g.response:!!g.response||!g.priorityWaiting&&g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor);
- const pass=$('[data-action="pass"]');if(pass)pass.disabled=!!r.audioWaiting||r.players[r.seat].autoplay||!canAct||!g.response&&((!g.last||g.lastSeat===(g.conveyor?g.conveyor.actor:r.seat))&&!g.conveyor?.resources?.ban);
+ const g=state.room.game,r=state.room;
+ const ownTurn=g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor);
+ const canAct=g.priorityClock?g.priorityClock.mine&&!!g.response:!!g.response||!g.priorityWaiting&&ownTurn;
+ const pass=$('[data-action="pass"]');
+ if(pass){
+   const declining=!!g.response&&(g.priorityWaiting||g.priorityClock||g.conveyor?.directPending||!ownTurn);
+   pass.value=declining?'priority-decline':'pass';
+   pass.textContent=declining?'放弃优先':'不出';
+   pass.disabled=!!r.audioWaiting||r.players[r.seat].autoplay||!canAct||!g.response&&((!g.last||g.lastSeat===(g.conveyor?g.conveyor.actor:r.seat))&&!g.conveyor?.resources?.ban);
+ }
  const canUrgent=g.conveyor&&!g.conveyor.waiting&&!g.conveyor.resources?.ban&&urgentSelected();
  const btn=$('[data-action="play"]');if(btn)btn.disabled=(!canUrgent&&(!canAct||g.conveyor?.directPending&&!g.response||!!g.conveyor?.resources?.ban||g.conveyor?.mustScavenge))||r.audioWaiting||r.players[r.seat].autoplay||!selected.size;
  const hint=$('[data-action="hint"]');if(hint)hint.disabled=!!g.conveyor?.mustScavenge;
@@ -636,14 +652,22 @@ document.addEventListener('click',async e=>{
  case 'remove':await mutation('remove',{seat:Number(b.dataset.seat)});break;
  case 'model-bot':if(await mutation('bot',{model:true})){if(modalKind==='invite-ai')closeModal();}break;
  case 'clear-api':await mutation('model-settings',{clear:true});if(state.room)showSettingsModal();else{renderedKey='';render();}toast('API 配置已清除。');break;
+ case 'prepare-next':await mutation('prepare-next',{matchId:state.room.matchId});break;
  case 'start':selected.clear();await mutation('start');break;
- case 'leave':await mutation('leave');break;
+ case 'leave':{
+   const r=state.room;
+   if(r?.canLeave&&!r.single&&!r.spectator&&r.game?.phase==='over'){
+     showModal('leave-room',`<h2 class="modal-title">离开房间？</h2><div class="phase-actions"><button class="primary" data-action="close">留在房间</button><button class="secondary" data-action="leave-room-confirm" data-code="${esc(r.code)}" data-match-id="${esc(r.matchId)}">确认离开</button></div><p class="form-error" role="alert"></p>`);
+   }else await mutation('leave');
+   break;
+ }
+ case 'leave-room-confirm':await mutation('leave',{code:b.dataset.code,matchId:b.dataset.matchId});break;
  case 'resign':showModal('resign',`<h2 class="modal-title">${state.room.single?'结束这一局？':'返回大厅？'}</h2><p class="modal-desc">${state.room.single?'本局将立即结束。':'离开后由规则 AI 托管你的座位，对局继续。'}</p><div class="phase-actions"><button class="secondary" data-action="close">继续打牌</button><button class="primary" data-action="resign-confirm">${state.room.single?'结束本局':'返回大厅'}</button></div>`);break;
  case 'resign-confirm':await mutation('resign');closeModal();break;
  case 'tribute-pick':await gameAction('tribute-pick',{target:Number(b.dataset.seat)});break;
  case 'tribute-return':if(await gameAction('tribute-return',{ids:[...selected]})){selected.clear();renderedKey='';render();}break;
  case 'bid':await gameAction('bid',{value:Number(b.dataset.value)});break;
- case 'pass':await gameAction('pass',state.room.mode==='conveyor'?{actor:state.room.game.conveyor.actor}:{});break;
+ case 'pass':await gameAction(b.value||'pass',state.room.mode==='conveyor'?{actor:state.room.game.conveyor.actor}:{});break;
  case 'reveal':case 'confirm':await gameAction(action);break;
  case 'promote':await gameAction('promote',{rank:Number(b.dataset.rank)});break;
  case 'rps':await gameAction('rps',{value:b.dataset.value});break;

@@ -849,9 +849,13 @@ class ConveyorRound(Game):
             if seat != self.turn: self.ai_reactions[seat] = self.reaction_key()
             self.urgent(seat, ids, **args)
             return
-        if self.direct_passes and action == 'pass' and self.priority and seat in self.priority['pending']:
+        if (action == 'pass' and self.priority and seat in self.priority['pending']
+                and (self.direct_passes or self.priority_paused() or seat != self.turn)):
             action = 'priority-decline'
-        if self.direct_passes and (action == 'pass' or self.last_seat == seat and action not in ('priority-play', 'priority-decline')):
+        if action == 'priority-decline':
+            super().action(seat, action)
+            return
+        if self.direct_passes and (action == 'pass' or self.last_seat == seat and action != 'priority-play'):
             raise RuleError('请等待其他玩家回应特殊出牌。')
         if self.resources[seat]['ban']:
             if seat != self.turn or action != 'pass': raise RuleError('禁手期间只能结束行动。')
@@ -870,7 +874,7 @@ class ConveyorRound(Game):
             effects = (effects - {'shield'}) | (self.start_effects.get(seat, effects) & {'shield'} & effects)
         else:
             self.resources[seat]['turnStart'] = self.resources[seat]['turns']
-        ordinary = seat == self.turn and action not in ('priority-decline', 'priority-play')
+        ordinary = seat == self.turn and action != 'priority-play'
         self.extra_args = args
         self._defer_priority = True
         self._validating_seat = seat
@@ -1491,7 +1495,9 @@ class ConveyorGame:
                     if self.core.owners[target] == seat and target not in self.core.rps: self.core.action(target, action, ids, **args)
             else: self.core.action(selected, action, ids, **args)
             self.focus[seat] = selected
-            if old_turn != self.core.turn: self.focus[self.core.owners[self.core.turn]] = self.core.turn
+            turn_owner = self.core.owners[self.core.turn]
+            if old_turn != self.core.turn or action == 'priority-decline' and turn_owner == seat:
+                self.focus[turn_owner] = self.core.turn
         except (RuleError, ValueError, TypeError, KeyError, IndexError) as e:
             self.core.__dict__ = state
             if isinstance(e, RuleError): raise

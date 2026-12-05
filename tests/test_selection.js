@@ -41,16 +41,20 @@ test('secondary touches do not replace a swipe and cancellation ends it',()=>{
 test('play and pass respect turn, priority window and free lead while preserving selected cards',()=>{
  const source=fs.readFileSync('public/app.js','utf8');
  const fn=source.slice(source.indexOf('function selectionUpdate(){'),source.indexOf('let cardSweep='));
- for(const scenario of ['other-turn','own-turn','free-lead','priority-response','other-clock','narrating']){
+ for(const scenario of ['other-turn','own-turn','own-turn-with-cross','free-lead','priority-response','own-clock','other-clock','narrating']){
   const play={},pass={},g={mode:'basic',phase:'play',turn:scenario==='other-turn'?1:0,last:{},lastSeat:1,response:scenario==='priority-response'?{}:null};
   if(scenario==='priority-response')g.turn=1;
+  if(scenario==='own-turn-with-cross')g.response={};
   if(scenario==='free-lead')g.last=null;
+  if(scenario==='own-clock'){g.priorityClock={mine:true};g.response={};}
   if(scenario==='other-clock')g.priorityClock={mine:false};
   const selectedCard={dataset:{card:'card'},classList:{toggle(_,on){selectedCard.selected=on;}},setAttribute(){}};
   const ctx={state:{room:{mode:'basic',seat:0,game:g,players:[{}],audioWaiting:scenario==='narrating'}},selected:new Set(['card']),$:s=>s==='[data-action="play"]'?play:s==='[data-action="pass"]'?pass:null,$$:()=>[selectedCard],Node:{TEXT_NODE:3}};
   vm.createContext(ctx);vm.runInContext(fn+'selectionUpdate();',ctx);
   assert.equal(!!play.disabled,['other-turn','other-clock','narrating'].includes(scenario),scenario);
   assert.equal(!!pass.disabled,['other-turn','other-clock','free-lead','narrating'].includes(scenario),scenario);
+  assert.equal(pass.value,['priority-response','own-clock'].includes(scenario)?'priority-decline':'pass',scenario);
+  assert.equal(pass.textContent,pass.value==='priority-decline'?'放弃优先':'不出',scenario);
   assert.equal(selectedCard.selected,true);
   assert.equal(ctx.selected.size,1);
  }
