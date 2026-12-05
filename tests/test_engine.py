@@ -38,8 +38,8 @@ class Rules(unittest.TestCase):
         self.assertTrue(any(m['power']==105 and set(m['ids'])=={c['id'] for c in chosen} for m in g.candidates(0)))
         self.assertEqual(g.validate_play(0,cards([6]*5+[8]*2))[0]['power'],105)
         self.assertEqual(g.validate_play(0,cards([6]*4+[8]*3))[0]['power'],107)
-        g.hands[0]=cards([8,8,10],'H','a');g.hands[3]=cards([5,5,9],'H','b')
-        g.action(0,'play',['a0','a1']);g.action(3,'hui',['b0','b1']);self.assertEqual(g.last['special'],'hui')
+        g.hands[0]=cards([8,8,10],'H','a');g.hands[1]=cards([5,5,9],'H','b')
+        g.action(0,'play',['a0','a1']);g.action(1,'hui',['b0','b1']);self.assertEqual(g.last['special'],'hui')
 
     def test_next_deal_extra_cards_go_to_first_finisher_and_next_seat(self):
         for mode in ('basic', 'standard'):
@@ -48,7 +48,7 @@ class Rules(unittest.TestCase):
                 minimum = len(g.cards) // 4
                 expected = [minimum] * 4
                 expected[first] += 1
-                expected[(first - 1) % 4] += 1
+                expected[(first + 1) % 4] += 1
                 self.assertEqual(g.initial_counts, expected)
                 self.assertEqual(sum(g.initial_counts), len(g.cards))
         self.assertEqual(Game('basic', [{'name': str(i)} for i in range(4)]).initial_counts, [14,14,13,13])
@@ -61,9 +61,9 @@ class Rules(unittest.TestCase):
                 self.assertEqual((combo['power'],combo['value']),(core['power'],core['value']))
             self.assertGreater(classify([4]*4+[14]*3,mode)['power'],core['power'])
             self.assertIsNone(classify([4]*2+[14]*2,mode))
-            g=table(mode);g.hands[0]=cards([4]*3+[14]*2+[8],prefix='a');g.hands[-1]=cards([4]*5+[14]*2+[9],prefix='d')
+            g=table(mode);g.hands[0]=cards([4]*3+[14]*2+[8],prefix='a');g.hands[1]=cards([4]*5+[14]*2+[9],prefix='d')
             g.action(0,'auto',['a'+str(i) for i in range(5)])
-            with self.assertRaises(RuleError):g.action(len(g.players)-1,'auto',['d'+str(i) for i in range(7)])
+            with self.assertRaises(RuleError):g.action(1,'auto',['d'+str(i) for i in range(7)])
 
     def test_main_rank_participates_in_sequences(self):
         for mode in ('basic','standard','trio'):
@@ -132,9 +132,9 @@ class Rules(unittest.TestCase):
     def test_landlord_keeps_two_play_exit_after_bomb(self):
         g=table('landlord');g.landlord=0;g.hands[0]=cards([12]*4+[3,4,5,6,7,8,8,9,9,10,10],prefix='a')
         g.action(0,'play',['a0','a1','a2','a3'])
-        g.action(2,'pass');g.action(1,'pass')
+        g.action(1,'pass');g.action(2,'pass')
         first=g.bot_action(0);self.assertIn(first['label'],('顺子','连对'))
-        g.action(0,**first);g.action(2,'pass');g.action(1,'pass')
+        g.action(0,**first);g.action(1,'pass');g.action(2,'pass')
         second=g.bot_action(0);g.action(0,**second)
         self.assertEqual(g.phase,'over');self.assertEqual(g.winner,[0])
 
@@ -163,45 +163,45 @@ class Rules(unittest.TestCase):
 
     def test_auto_recognizes_normal_and_special_plays(self):
         for mode in ('basic','standard'):
-            g=table(mode);g.hands[0]=cards([5,8],prefix='a');g.hands[3]=cards([5,5,9],prefix='d');g.hands[1]=cards([5,10],prefix='b')
+            g=table(mode);g.hands[0]=cards([5,8],prefix='a');g.hands[1]=cards([5,5,9],prefix='d');g.hands[3]=cards([5,10],prefix='b')
             g.action(0,'auto',['a0']);self.assertEqual(g.last['special'],'play')
-            g.action(3,'auto',['d0','d1']);self.assertEqual(g.last['special'],'cross')
-            g.action(1,'auto',['b0']);self.assertEqual(g.last['special'],'hook')
-        g=table(options={'advancedDead':True});g.hands[0]=cards([7,7,9],prefix='a');g.hands[3]=cards([7,10],prefix='d');g.hands[1]=cards([7]*3+[10],prefix='b');g.hands[2]=cards([7]*4+[10],prefix='c')
+            g.action(1,'auto',['d0','d1']);self.assertEqual(g.last['special'],'cross')
+            g.action(3,'auto',['b0']);self.assertEqual(g.last['special'],'hook')
+        g=table(options={'advancedDead':True});g.hands[0]=cards([7,7,9],prefix='a');g.hands[1]=cards([7,10],prefix='d');g.hands[3]=cards([7]*3+[10],prefix='b');g.hands[2]=cards([7]*4+[10],prefix='c')
         g.action(0,'auto',['a0','a1'])
-        g.action(1,'auto',['b0','b1','b2']);self.assertEqual(g.last['special'],'dead')
+        g.action(3,'auto',['b0','b1','b2']);self.assertEqual(g.last['special'],'dead')
         g.action(2,'auto',['c0','c1','c2','c3']);self.assertEqual(g.last['special'],'dead4')
-        g=table();g.hands[0]=cards([7,7,9],prefix='a');g.hands[3]=cards([7,10],prefix='d');g.hands[2]=cards([15,9],prefix='c')
-        g.action(0,'auto',['a0','a1']);g.action(3,'auto',['d0']);g.action(2,'auto',['c0']);self.assertEqual(g.last['special'],'press')
-        g=table();g.action(0,'auto',['01']);g.action(3,'auto',['32']);self.assertEqual(g.last['special'],'play')
-        g=table();g.action(0,'auto',['01']);g.action(3,'auto',['30']);self.assertEqual(g.last['special'],'hui')
-        g=table();g.hands[0]=cards([18,6,9],prefix='a');g.action(0,'auto',['a0','a1'],target=1)
-        self.assertEqual(g.turn,0);self.assertIsNone(g.last);self.assertTrue(any(c['id']=='a1' for c in g.hands[1]))
+        g=table();g.hands[0]=cards([7,7,9],prefix='a');g.hands[1]=cards([7,10],prefix='d');g.hands[2]=cards([15,9],prefix='c')
+        g.action(0,'auto',['a0','a1']);g.action(1,'auto',['d0']);g.action(2,'auto',['c0']);self.assertEqual(g.last['special'],'press')
+        g=table();g.action(0,'auto',['01']);g.action(1,'auto',['12']);self.assertEqual(g.last['special'],'play')
+        g=table();g.action(0,'auto',['01']);g.action(1,'auto',['10']);self.assertEqual(g.last['special'],'hui')
+        g=table();g.hands[0]=cards([18,6,9],prefix='a');g.action(0,'auto',['a0','a1'],target=3)
+        self.assertEqual(g.turn,0);self.assertIsNone(g.last);self.assertTrue(any(c['id']=='a1' for c in g.hands[3]))
         g=table('landlord');g.action(0,'auto',['00']);self.assertEqual(g.last['special'],'play')
 
     def test_auto_priority_before_any_followup_plays_immediately(self):
-        g=table();g.interactive=True;g.hands[0]=cards([5,8],prefix='a');g.hands[1]=cards([5,5,9],prefix='b')
-        g.action(0,'auto',['a0']);g.action(1,'auto',['b0','b1'])
-        self.assertEqual(g.last['special'],'cross');self.assertEqual(len(g.hands[1]),1)
+        g=table();g.interactive=True;g.hands[0]=cards([5,8],prefix='a');g.hands[3]=cards([5,5,9],prefix='b')
+        g.action(0,'auto',['a0']);g.action(3,'auto',['b0','b1'])
+        self.assertEqual(g.last['special'],'cross');self.assertEqual(len(g.hands[3]),1)
 
     def test_previous_priority_selection_can_follow_as_a_normal_bomb(self):
-        g=table(options={'advancedDead':True});g.interactive=True;g.turn=3
-        g.hands[3]=cards([7,7,8],prefix='d');g.hands[0]=cards([7]*3+[6]*4+[9],prefix='a');g.hands[1]=cards([7]*4+[9],prefix='b')
-        g.action(3,'auto',['d0','d1']);g.action(0,'auto',['a0','a1','a2'])
+        g=table(options={'advancedDead':True});g.interactive=True;g.turn=1
+        g.hands[1]=cards([7,7,8],prefix='d');g.hands[0]=cards([7]*3+[6]*4+[9],prefix='a');g.hands[3]=cards([7]*4+[9],prefix='b')
+        g.action(1,'auto',['d0','d1']);g.action(0,'auto',['a0','a1','a2'])
         self.assertEqual(g.last['special'],'dead')
         g.action(0,'auto',['a3','a4','a5','a6'])
-        g.action(3,'pass');g.action(2,'pass')
-        g.action(1,'auto',['b0','b1','b2','b3'])
+        g.action(1,'pass');g.action(2,'pass')
+        g.action(3,'auto',['b0','b1','b2','b3'])
         self.assertEqual(g.last['special'],'play')
         self.assertEqual(len(g.hands[0]),1)
 
     def test_solo_can_choose_normal_single_instead_of_cross(self):
         for mode in ('basic','standard'):
             for cross in (False,True):
-                g=table(mode);g.interactive=True;g.turn=1
+                g=table(mode);g.interactive=True;g.turn=3
                 for seat in (1,2,3):g.players[seat]['bot']=True
-                g.hands[1]=cards([5,9],prefix='b');g.hands[0]=cards([5,5,8],prefix='a')
-                g.action(1,'auto',['b0']);self.assertEqual(g.priority['pending'],[0]);self.assertFalse(g.priority_paused())
+                g.hands[3]=cards([5,9],prefix='b');g.hands[0]=cards([5,5,8],prefix='a')
+                g.action(3,'auto',['b0']);self.assertEqual(g.priority['pending'],[0]);self.assertFalse(g.priority_paused())
                 with self.assertRaises(RuleError):g.action(0,'auto',['a0','a2'])
                 self.assertEqual(g.priority['pending'],[0])
                 g.action(0,'auto',['a0','a1'] if cross else ['a2'])
@@ -218,43 +218,43 @@ class Rules(unittest.TestCase):
             with self.subTest(mode=mode, lead=lead, expected=expected):
                 g = table(mode)
                 g.interactive = True
-                g.players[1]['bot'] = True
+                g.players[3]['bot'] = True
                 g.turn = 2
-                g.hands[1] = cards(original,prefix='bot')
+                g.hands[3] = cards(original,prefix='bot')
                 g.hands[2] = cards([lead,8,9,11],prefix='leader')
                 g.action(2,'play',['leader0'])
-                cross = next(m for m in g.priority_moves(1) if m['action']=='cross')
-                self.assertIn(expected,g.play_damage(g.visible_hand(1),cross))
-                self.assertEqual(g.bot_action(1),{'action':'priority-decline'})
-                g.action(1,'priority-decline')
-                self.assertNotEqual(g.bot_action(1)['action'],'cross')
+                cross = next(m for m in g.priority_moves(3) if m['action']=='cross')
+                self.assertIn(expected,g.play_damage(g.visible_hand(3),cross))
+                self.assertEqual(g.bot_action(3),{'action':'priority-decline'})
+                g.action(3,'priority-decline')
+                self.assertNotEqual(g.bot_action(3)['action'],'cross')
         for hand, leader in (([4,4,7,9,14],[4,8]), ([4,4,14,14],[4,8,9,11]),
                              ([4,4,4,4,14],[4,8,9,11])):
             g = table('basic')
             g.interactive = True
-            g.players[1]['bot'] = True
+            g.players[3]['bot'] = True
             g.turn = 2
-            g.hands[1] = cards(hand,prefix='bot')
+            g.hands[3] = cards(hand,prefix='bot')
             g.hands[2] = cards(leader,prefix='leader')
             g.action(2,'play',['leader0'])
-            self.assertEqual(g.bot_action(1)['special'],'cross')
+            self.assertEqual(g.bot_action(3)['special'],'cross')
 
     def test_solo_priority_does_not_pause_when_human_is_normal_next(self):
-        g=table('basic');g.interactive=True;g.turn=1
+        g=table('basic');g.interactive=True;g.turn=3
         for seat in (1,2,3):g.players[seat]['bot']=True
-        g.hands[1]=cards([5,9],prefix='b');g.hands[0]=cards([5,5,8],prefix='a');g.hands[3]=cards([5,5,10],prefix='d')
-        g.action(1,'auto',['b0']);self.assertEqual(g.turn,0);self.assertIn(0,g.priority['pending']);self.assertFalse(g.priority_paused())
-        self.assertIsNone(g.bot_action(3))
+        g.hands[3]=cards([5,9],prefix='b');g.hands[0]=cards([5,5,8],prefix='a');g.hands[1]=cards([5,5,10],prefix='d')
+        g.action(3,'auto',['b0']);self.assertEqual(g.turn,0);self.assertIn(0,g.priority['pending']);self.assertFalse(g.priority_paused())
+        self.assertIsNone(g.bot_action(1))
         g.action(0,'pass')
-        move=g.bot_action(3);self.assertEqual(move['action'],'priority-play')
-        g.action(3,**move);self.assertEqual(g.last['special'],'cross');self.assertEqual(g.turn,2)
+        move=g.bot_action(1);self.assertEqual(move['action'],'priority-play')
+        g.action(1,**move);self.assertEqual(g.last['special'],'cross');self.assertEqual(g.turn,2)
         self.assertTrue(g.priority_paused());self.assertIsNone(g.bot_action(2))
 
     def test_solo_pass_declines_priority_through_normal_controls(self):
         g=table('basic');g.interactive=True
         for seat in (1,2,3):g.players[seat]['bot']=True
-        g.hands[0]=cards([5,5,8],prefix='a');g.hands[3]=cards([5,5,9],prefix='d')
-        g.action(0,'auto',['a0']);g.action(3,'priority-play',['d0','d1'],special='cross')
+        g.hands[0]=cards([5,5,8],prefix='a');g.hands[1]=cards([5,5,9],prefix='d')
+        g.action(0,'auto',['a0']);g.action(1,'priority-play',['d0','d1'],special='cross')
         self.assertEqual(g.priority['pending'],[0]);self.assertIsNone(g.bot_action(2))
         g.action(0,'pass');self.assertIsNone(g.priority);self.assertEqual(g.turn,2)
         self.assertEqual(len(g.hands[0]),2)
@@ -263,20 +263,20 @@ class Rules(unittest.TestCase):
         for mode in ('basic','standard'):
             def start():
                 g=table(mode);g.interactive=True
-                g.hands[0]=cards([5,9],prefix='a');g.hands[1]=cards([5,5,10],prefix='b')
-                g.hands[3]=cards([6]*4+[9],prefix='d');g.hands[2]=cards([7]*4+[10],prefix='c')
+                g.hands[0]=cards([5,9],prefix='a');g.hands[3]=cards([5,5,10],prefix='b')
+                g.hands[1]=cards([6]*4+[9],prefix='d');g.hands[2]=cards([7]*4+[10],prefix='c')
                 g.action(0,'auto',['a0']);return g
-            g=start();g.action(3,'auto',['d0','d1','d2','d3'])
-            self.assertIsNone(g.view(1)['response'])
-            with self.assertRaises(RuleError):g.action(1,'auto',['b0','b1'])
-            self.assertEqual(g.last_seat,3)
-            self.assertEqual(len(g.hands[3]),1)
+            g=start();g.action(1,'auto',['d0','d1','d2','d3'])
+            self.assertIsNone(g.view(3)['response'])
+            with self.assertRaises(RuleError):g.action(3,'auto',['b0','b1'])
+            self.assertEqual(g.last_seat,1)
+            self.assertEqual(len(g.hands[1]),1)
 
     def test_multiplayer_decline_does_not_stop_normal_turn(self):
-        g=table('basic');g.interactive=True;g.hands[0]=cards([5,8],prefix='a');g.hands[1]=cards([5,5,9],prefix='b')
-        g.action(0,'auto',['a0']);self.assertIsNotNone(g.view(1)['response'])
-        g.action(1,'pass');self.assertIsNone(g.view(1)['response']);self.assertEqual(g.turn,3)
-        g.action(3,'auto',['30']);self.assertEqual(g.last_seat,3)
+        g=table('basic');g.interactive=True;g.hands[0]=cards([5,8],prefix='a');g.hands[3]=cards([5,5,9],prefix='b')
+        g.action(0,'auto',['a0']);self.assertIsNotNone(g.view(3)['response'])
+        g.action(3,'pass');self.assertIsNone(g.view(3)['response']);self.assertEqual(g.turn,1)
+        g.action(1,'auto',['10']);self.assertEqual(g.last_seat,1)
 
     def test_basic_opening_spade_three_and_random_fallback(self):
         players=[{'name':str(i),'bot':i!=0} for i in range(4)]
@@ -306,13 +306,13 @@ class Rules(unittest.TestCase):
         for mode in ('basic', 'standard'):
             g=table(mode);g.hands[0]=cards([6],prefix='a')
             g.action(0,'play',['a0'])
-            for seat in (3,2,1):g.action(seat,'pass')
+            for seat in (1,2,3):g.action(seat,'pass')
             self.assertEqual(g.turn,2);self.assertIsNone(g.last)
             self.assertIsNotNone(g.seat_plays[0])
             self.assertTrue(all(g.seat_plays[s]['passed'] for s in (1,2,3)))
             g.action(2,'play',['20'])
-        g=table();g.turn=3;g.hands[3]=cards([15,15,9],prefix='d');g.hands[0]=cards([15],prefix='a')
-        g.action(3,'play',['d0','d1']);g.action(0,'dot',['a0'])
+        g=table();g.turn=1;g.hands[1]=cards([15,15,9],prefix='d');g.hands[0]=cards([15],prefix='a')
+        g.action(1,'play',['d0','d1']);g.action(0,'dot',['a0'])
         self.assertEqual(g.turn,2);self.assertIsNone(g.last);self.assertEqual(g.seat_plays[0]['kind'],'死点')
 
     def test_bot_reserves_cards_for_urgent_gifts(self):
@@ -369,8 +369,8 @@ class Rules(unittest.TestCase):
             self.assertTrue(any(m['label']==kind for m in moves),kind)
         g.action(0,'auto',['a'+str(i) for i in range(9)])
         self.assertEqual(g.last['kind'],'五带两对')
-        with self.assertRaises(RuleError):g.validate_play(3,cards([7]*6+[10,11,12]),'play')
-        self.assertEqual(g.validate_play(3,cards([7]*5+[10,10,11,11]),'play')[0]['kind'],'五带两对')
+        with self.assertRaises(RuleError):g.validate_play(1,cards([7]*6+[10,11,12]),'play')
+        self.assertEqual(g.validate_play(1,cards([7]*5+[10,10,11,11]),'play')[0]['kind'],'五带两对')
 
     def test_wildcard_carried_units(self):
         chosen=cards([6]*4+[8,8,9,9])+cards([14],'S','w')
@@ -385,11 +385,11 @@ class Rules(unittest.TestCase):
             g=table(mode);g.interactive=True
             g.hands[0]=cards([12,6,6,7],prefix='a')
             if mode != 'landlord':
-                g.players[-1]['bot']=True
-                g.hands[-1]=cards([12,12,8],prefix='d')
+                g.players[1]['bot']=True
+                g.hands[1]=cards([12,12,8],prefix='d')
             g.action(0,'auto',['a0'])
             if mode != 'landlord':self.assertIsNotNone(g.priority)
-            for seat in range(len(g.players)-1,0,-1):g.action(seat,'pass')
+            for seat in range(1,len(g.players)):g.action(seat,'pass')
             self.assertEqual(g.turn,0)
             self.assertIsNone(g.last)
             self.assertIsNone(g.priority)
@@ -441,13 +441,13 @@ class Rules(unittest.TestCase):
                 g=table(mode);g.hands[0]=chosen+cards([12],prefix='z')
                 self.assertTrue(any(m['label']==label and set(m['ids'])=={c['id'] for c in chosen} for m in g.candidates(0)))
                 g.action(0,'auto',[c['id'] for c in chosen]);self.assertEqual(g.last['kind'],label)
-                with self.assertRaises(RuleError):g.validate_play(len(g.players)-1,cards([7]*body+wings+[13]),'play')
+                with self.assertRaises(RuleError):g.validate_play(1,cards([7]*body+wings+[13]),'play')
             chosen=cards([6]*5+[8,8,8,9],prefix='a')+cards([14],'S','w')
             self.assertTrue(any(c['kind']=='六带四' for c in interpretations(chosen,mode,3)))
 
     def test_pairs_can_follow_carried_singles_when_counted_as_single_cards(self):
         for mode in ('standard','trio'):
-            g=table(mode);seat=len(g.players)-1
+            g=table(mode);seat=1
             g.hands[0]=cards([6]*6+[8,9,10,11,12],prefix='a')
             g.hands[seat]=cards([7]*6+[12,12,13,13,10],prefix='b')
             g.action(0,'auto',['a'+str(i) for i in range(10)])
@@ -474,19 +474,19 @@ class Rules(unittest.TestCase):
 
     def test_cross_then_hook_can_intercept_out_of_turn(self):
         for mode in ('basic', 'standard'):
-            g=table(mode);g.hands[0]=cards([5,8],prefix='a');g.hands[3]=cards([5,5,9],prefix='d');g.hands[1]=cards([5,10],prefix='b')
-            g.action(0,'play',['a0']);g.action(3,'cross',['d0','d1'])
+            g=table(mode);g.hands[0]=cards([5,8],prefix='a');g.hands[1]=cards([5,5,9],prefix='d');g.hands[3]=cards([5,10],prefix='b')
+            g.action(0,'play',['a0']);g.action(1,'cross',['d0','d1'])
             self.assertEqual(g.turn,2)
-            g.action(1,'hook',['b0'])
-            self.assertEqual(g.last['special'],'hook');self.assertEqual(g.last_seat,1)
+            g.action(3,'hook',['b0'])
+            self.assertEqual(g.last['special'],'hook');self.assertEqual(g.last_seat,3)
 
 
     def test_display_pass_replaces_cards_and_finished_seat_keeps_last_play(self):
         g=table();g.hands[0]=cards([6],prefix='a')
-        g.hands[3]=cards([7,10,13],prefix='d');g.hands[2]=cards([8,11,14],prefix='c');g.hands[1]=cards([9,12,15],prefix='b')
-        g.action(0,'play',['a0']);g.action(3,'play',['d0']);g.action(2,'play',['c0']);g.action(1,'play',['b0'])
+        g.hands[1]=cards([7,10,13],prefix='d');g.hands[2]=cards([8,11,14],prefix='c');g.hands[3]=cards([9,12,15],prefix='b')
+        g.action(0,'play',['a0']);g.action(1,'play',['d0']);g.action(2,'play',['c0']);g.action(3,'play',['b0'])
         self.assertIsNotNone(g.seat_plays[0])
-        g.action(3,'play',['d1']);self.assertIsNotNone(g.seat_plays[0])
+        g.action(1,'play',['d1']);self.assertIsNotNone(g.seat_plays[0])
         g.action(2,'pass');self.assertEqual(g.seat_plays[2]['kind'],'不出');self.assertEqual(g.seat_plays[2]['cards'],[])
 
     def test_hui_matches_total_suits_for_straights_and_consecutive_pairs(self):
@@ -495,24 +495,32 @@ class Rules(unittest.TestCase):
             g.options['advancedHui']=True
             suits=list('SHCDD' if len(ranks)==5 else 'SSHHCC')
             g.hands[0]=[dict(id='a'+str(i),rank=rank,suit=suits[i]) for i,rank in enumerate(ranks)]
-            g.hands[3]=[dict(id='b'+str(i),rank=rank-1,suit=suits[::-1][i]) for i,rank in enumerate(ranks)]
+            g.hands[1]=[dict(id='b'+str(i),rank=rank-1,suit=suits[::-1][i]) for i,rank in enumerate(ranks)]
             g.action(0,'play',[card['id'] for card in g.hands[0]])
-            g.action(3,'hui',[card['id'] for card in g.hands[3]])
-            self.assertEqual(g.seat_plays[3]['kind'],'回')
+            g.action(1,'hui',[card['id'] for card in g.hands[1]])
+            self.assertEqual(g.seat_plays[1]['kind'],'回')
 
-    def test_counterclockwise_turns_and_bidding(self):
-        for mode in MODES:
-            g=table(mode);last_seat=len(g.players)-1
-            g.action(0,'play',['00']);self.assertEqual(g.turn,last_seat)
-            with self.assertRaises(RuleError):g.action(1,'pass')
-            for seat in range(last_seat,0,-1):
+    def test_clockwise_turns_and_bidding(self):
+        for mode in MODES.keys() - {'conveyor'}:
+            g=table(mode)
+            g.action(0,'play',['00']);self.assertEqual(g.turn,1)
+            with self.assertRaises(RuleError):g.action(2,'pass')
+            for seat in range(1,len(g.players)):
                 self.assertEqual(g.turn,seat);g.action(seat,'pass')
             self.assertEqual(g.turn,0);self.assertIsNone(g.last)
-            g.finished=[last_seat];self.assertEqual(g.next_seat(0),last_seat-1)
+            g.finished=[1];self.assertEqual(g.next_seat(0),2)
         g=Game('landlord',[{'name':str(i)} for i in range(3)])
-        for seat in (0,2,1):
+        for seat in (0,1,2):
             self.assertEqual(g.turn,seat);g.action(seat,'bid',value=0)
-        self.assertEqual(g.landlord,1);self.assertEqual(g.phase,'play')
+        self.assertEqual(g.landlord,2);self.assertEqual(g.phase,'play')
+
+    def test_clockwise_priority_starts_after_last_player_and_wraps(self):
+        game = table()
+        game.interactive = True
+        game.turn = 2
+        game.hands = [cards([5, 5, 9], prefix=str(seat)) for seat in range(4)]
+        game.action(2, 'play', ['20'])
+        self.assertEqual(game.priority['pending'], [3, 0, 1])
 
     def test_decks(self):
         self.assertEqual([len(deck(m)) for m in MODES], [54, 110, 86, 54, 110])
@@ -579,7 +587,7 @@ class Rules(unittest.TestCase):
         self.assertFalse(interpretations(wild[:1], 'standard', 3, 7))
         self.assertEqual(interpretations(wild[:1], 'standard', 3)[0]['ranks'],[14])
         for mode in ('standard','trio'):
-            g=table(mode);following=len(g.players)-1;g.hands[0]=cards([13,6],prefix='a');g.hands[following]=cards([14,7],'S','b')
+            g=table(mode);following=1;g.hands[0]=cards([13,6],prefix='a');g.hands[following]=cards([14,7],'S','b')
             g.action(0,'play',['a0']);g.action(following,'play',['b0'])
             self.assertEqual(g.last['kind'],'单张');self.assertEqual(g.last['ranks'],[14])
         self.assertFalse(interpretations(cards([17])+wild, 'standard', 3, 17))
@@ -597,39 +605,40 @@ class Rules(unittest.TestCase):
         self.assertEqual(g.turn,2);g.action(2,'auto',['c1']);self.assertEqual(g.last['ranks'],[10])
 
     def test_dot_press_direct_lead(self):
-        g=table();g.hands[0]=cards([7,7,9],prefix='a');g.hands[3]=cards([7,9],prefix='b');g.hands[2]=cards([15,8,9],prefix='c')
-        g.action(0,'play',['a0','a1']);g.action(3,'dot',['b0'])
+        g=table();g.hands[0]=cards([7,7,9],prefix='a');g.hands[1]=cards([7,9],prefix='b');g.hands[2]=cards([15,8,9],prefix='c')
+        g.action(0,'play',['a0','a1']);g.action(1,'dot',['b0'])
         self.assertEqual(g.last['kind'],'点');self.assertFalse(g.last['direct'])
         g.action(2,'press',['c0'])
         self.assertEqual(g.last['kind'],'压')
         self.assertEqual(g.turn,2)
         g.action(2,'play',['c1']);self.assertEqual(g.last['kind'],'单张')
-        g=table();g.hands[0]=cards([15,15,9],prefix='a');g.hands[3]=cards([15,9],prefix='b')
-        other_hands=g.hands[1:3]
-        g.action(0,'play',['a0','a1']);g.action(3,'dot',['b0']);self.assertEqual(g.turn,3)
-        self.assertEqual(g.hands[1:3],other_hands)
-        self.assertEqual((len(g.hands[0]),len(g.hands[3])),(1,1))
+        g=table();g.hands[0]=cards([15,15,9],prefix='a');g.hands[1]=cards([15,9],prefix='b')
+        other_hands=g.hands[2:]
+        g.action(0,'play',['a0','a1']);g.action(1,'dot',['b0']);self.assertEqual(g.turn,1)
+        self.assertEqual(g.hands[2:],other_hands)
+        self.assertEqual((len(g.hands[0]),len(g.hands[1])),(1,1))
         self.assertEqual(g.last['kind'],'死点')
-        self.assertEqual(g.log[-1],g.players[3]['name']+'获得自由牌权。')
+        self.assertEqual(g.log[-1],g.players[1]['name']+'获得自由牌权。')
 
     def test_press_follows_turn_order_and_dead_requires_pair(self):
         g=table()
         g.interactive=True
         g.hands[0]=cards([7,7,9],prefix='a')
-        g.hands[3]=cards([7,9],prefix='d')
+        g.hands[1]=cards([7,9],prefix='d')
         g.hands[2]=cards([15,7,7,7,8],prefix='c')
-        g.hands[1]=cards([17,9],prefix='b')
+        g.hands[3]=cards([17,15,9],prefix='b')
         g.action(0,'play',['a0','a1'])
-        g.action(3,'dot',['d0'])
+        g.action(1,'dot',['d0'])
         self.assertEqual(g.turn,2)
         self.assertIsNone(g.priority)
-        with self.assertRaises(RuleError): g.action(1,'auto',['b0'])
+        with self.assertRaises(RuleError): g.action(3,'auto',['b0'])
         with self.assertRaises(RuleError): g.action(2,'auto',['c1','c2','c3'])
         with self.assertRaises(RuleError): g.action(2,'press',['c4'])
         g.action(2,'pass')
-        g.action(1,'auto',['b0'])
+        with self.assertRaisesRegex(RuleError,'王不能参与'): g.action(3,'press',['b0'])
+        g.action(3,'auto',['b1'])
         self.assertEqual(g.last['kind'],'压')
-        self.assertEqual(g.turn,1)
+        self.assertEqual(g.turn,3)
 
     def test_next_round_allows_promotion(self):
         g=Game('standard',[{'name':str(i)} for i in range(4)],previous={'first':2,'main':5,'scores':[2,0]})
@@ -655,23 +664,36 @@ class Rules(unittest.TestCase):
                         g=table(mode, {'advancedHui':advanced});g.main=7
                         source=cards(lead, 'J' if lead[0]>=16 else 'H', 'a')
                         response=cards(reply, 'J' if reply[0]>=16 else 'H', 'b')
-                        g.hands[0]=source+cards([10],prefix='x');g.hands[-1]=response+cards([11],prefix='y')
+                        g.hands[0]=source+cards([10],prefix='x');g.hands[1]=response+cards([11],prefix='y')
                         g.action(0,'play',[c['id'] for c in source])
-                        with self.assertRaises(RuleError):g.validate_play(len(g.players)-1,response,'hui')
-                        self.assertFalse(any(m['action']=='hui' and set(m['ids'])=={c['id'] for c in response} for m in g.candidates(len(g.players)-1)))
+                        with self.assertRaises(RuleError):g.validate_play(1,response,'hui')
+                        self.assertFalse(any(m['action']=='hui' and set(m['ids'])=={c['id'] for c in response} for m in g.candidates(1)))
+
+    def test_jokers_cannot_cross_but_rocket_still_follows_as_a_normal_bomb(self):
+        for mode in ('standard', 'trio'):
+            game = table(mode)
+            game.interactive = True
+            game.hands[0] = cards([17], 'J', 'lead') + cards([8], prefix='later')
+            game.hands[1] = cards([17, 17], 'J', 'reply') + cards([9], prefix='later')
+            game.action(0, 'play', ['lead0'])
+            self.assertEqual(game.priority_moves(1), [])
+            with self.assertRaisesRegex(RuleError, '王不能参与'):
+                game.action(1, 'cross', ['reply0', 'reply1'])
+            game.action(1, 'auto', ['reply0', 'reply1'])
+            self.assertEqual((game.last['kind'], game.last['special']), ('王炸', 'play'))
 
     def test_hui_cannot_use_wildcard_to_bypass_excluded_ranks(self):
         g=table(options={'advancedHui':True});g.main=7
-        g.hands[0]=cards([5,5,9],'S','a');g.hands[3]=cards([14,14,9],'S','b')
+        g.hands[0]=cards([5,5,9],'S','a');g.hands[1]=cards([14,14,9],'S','b')
         g.action(0,'play',['a0','a1'])
         for rank in (7,15):
             reply = cards([rank,14],'S','reply')
-            with self.assertRaises(RuleError):g.validate_play(3,reply,'hui',rank)
-        self.assertEqual(g.validate_play(3,cards([4,14],'S','reply'),'hui',4)[0]['kind'],'回')
+            with self.assertRaises(RuleError):g.validate_play(1,reply,'hui',rank)
+        self.assertEqual(g.validate_play(1,cards([4,14],'S','reply'),'hui',4)[0]['kind'],'回')
 
     def test_wildcard_declared_suit_controls_hui_and_candidates(self):
         for mode in ('standard','trio'):
-            g=table(mode,{'advancedHui':True});seat=len(g.players)-1
+            g=table(mode,{'advancedHui':True});seat=1
             g.hands[0]=cards([8,8,10],'H','a')
             g.hands[seat]=cards([5,9],'H','b')+cards([14],'S','w')
             g.action(0,'play',['a0','a1'])
@@ -686,40 +708,43 @@ class Rules(unittest.TestCase):
 
     def test_hui_uses_previous_wildcard_suit_and_validates_declarations(self):
         g=table(options={'advancedHui':True})
-        g.hands[0]=cards([8,10],'H','a')+cards([14],'S','w');g.hands[3]=cards([5,5,9],'H','b')
+        g.hands[0]=cards([8,10],'H','a')+cards([14],'S','w');g.hands[1]=cards([5,5,9],'H','b')
         g.action(0,'play',['a0','w0'],wildcard={'w0':{'rank':8,'suit':'H'}})
         self.assertEqual(g.last['cards'][1]['suit'],'S')
-        g.action(3,'hui',['b0','b1']);self.assertEqual(g.last['special'],'hui')
+        g.action(1,'hui',['b0','b1']);self.assertEqual(g.last['special'],'hui')
         selected=cards([5],'H','a')+cards([14],'S','w')
         for value in ({'rank':5,'suit':'J'},{'rank':17,'suit':'H'},{'rank':5,'suit':'H','extra':1}):
             self.assertFalse(interpretations(selected,'standard',3,{'w0':value}))
         self.assertFalse(interpretations(selected,'standard',3,{'a0':{'rank':5,'suit':'H'}}))
 
     def test_hui_once_and_follow(self):
-        g=table();g.hands[0]=cards([7,9],prefix='a');g.hands[3]=cards([5,10],prefix='b');g.hands[2]=cards([8,10],prefix='c');g.hands[1]=cards([6,10],prefix='d')
-        g.action(0,'play',['a0']);g.action(3,'hui',['b0']);g.action(2,'play',['c0'])
-        with self.assertRaises(RuleError):g.action(1,'hui',['d0'])
+        g=table();g.hands[0]=cards([7,9],prefix='a');g.hands[1]=cards([5,10],prefix='b');g.hands[2]=cards([8,10],prefix='c');g.hands[3]=cards([6,10],prefix='d')
+        g.action(0,'play',['a0']);g.action(1,'hui',['b0']);g.action(2,'play',['c0'])
+        with self.assertRaises(RuleError):g.action(3,'hui',['d0'])
 
     def test_finished_player_intercept_cannot_replace_a_newer_play(self):
-        g=table();g.hands[0]=cards([7],prefix='a');g.hands[3]=cards([8,9],prefix='b');g.hands[2]=cards([7,7,10],prefix='c')
-        g.action(0,'play',['a0']);g.action(3,'play',['b0'])
+        g=table();g.hands[0]=cards([7],prefix='a');g.hands[1]=cards([8,9],prefix='b');g.hands[2]=cards([7,7,10],prefix='c')
+        g.action(0,'play',['a0']);g.action(1,'play',['b0'])
         with self.assertRaises(RuleError):g.action(2,'auto',['c0','c1'])
-        self.assertEqual(g.last_seat,3)
-        self.assertEqual(len(g.hands[3]),1)
+        self.assertEqual(g.last_seat,1)
+        self.assertEqual(len(g.hands[1]),1)
         g=table();g.hands[0]=cards([7],prefix='a');g.hands[2]=cards([7,7,10],prefix='c')
         g.action(0,'play',['a0']);g.action(2,'cross',['c0','c1']);self.assertEqual(g.last_seat,2)
 
     def test_advanced_hui_matches_body_suits_and_ignores_wings(self):
         for mode in ('standard','trio'):
-            g=table(mode,{'advancedHui':True});seat=len(g.players)-1
+            g=table(mode,{'advancedHui':True});seat=1
             lead=[{'id':'a'+str(i),'rank':13,'suit':s} for i,s in enumerate('SHC')]+cards([3],'D','wing-a')
             reply=[{'id':'b'+str(i),'rank':12,'suit':s} for i,s in enumerate('SHC')]+cards([3],'S','wing-b')
             g.hands[0]=lead+cards([10],prefix='x');g.hands[seat]=reply+cards([9],prefix='y')
             g.action(0,'play',[c['id'] for c in lead])
             self.assertTrue(any(m['action']=='hui' and set(m['ids'])=={c['id'] for c in reply} for m in g.candidates(seat)))
-            for rank in (3,15,16,17):
+            for rank in (3,15):
                 changed=reply[:3]+cards([rank],'D','wing')
                 self.assertEqual(g.validate_play(seat,changed,'hui')[0]['kind'],'回')
+            for rank in (16,17):
+                with self.assertRaisesRegex(RuleError,'王不能参与'):
+                    g.validate_play(seat,reply[:3]+cards([rank],'J','wing'),'hui')
             mismatch=[dict(c) for c in reply];mismatch[2]['suit']='D'
             with self.assertRaises(RuleError):g.validate_play(seat,mismatch,'hui')
             g.action(seat,'auto',[c['id'] for c in reply]);self.assertEqual(g.last['special'],'hui')
@@ -727,34 +752,34 @@ class Rules(unittest.TestCase):
     def test_advanced_hui_airplane_compares_aggregate_body_suits(self):
         g=table(options={'advancedHui':True})
         lead=[{'id':'a'+str(i),'rank':r,'suit':s} for i,(r,s) in enumerate(zip([11]*3+[12]*3+[3,15],'SHCSHDHD'))]
-        reply=[{'id':'b'+str(i),'rank':r,'suit':s} for i,(r,s) in enumerate(zip([9]*3+[10]*3+[16,17],'SHCSHDCS'))]
-        g.hands[0]=lead+cards([8],prefix='x');g.hands[3]=reply+cards([7],prefix='y')
+        reply=[{'id':'b'+str(i),'rank':r,'suit':s} for i,(r,s) in enumerate(zip([9]*3+[10]*3+[7,8],'SHCSHDCS'))]
+        g.hands[0]=lead+cards([8],prefix='x');g.hands[1]=reply+cards([7],prefix='y')
         g.action(0,'play',[c['id'] for c in lead])
-        self.assertEqual(g.validate_play(3,reply,'hui')[0]['kind'],'回')
+        self.assertEqual(g.validate_play(1,reply,'hui')[0]['kind'],'回')
         mismatch=[dict(c) for c in reply];mismatch[2]['suit'],mismatch[5]['suit']=mismatch[5]['suit'],mismatch[2]['suit']
-        self.assertEqual(g.validate_play(3,mismatch,'hui')[0]['kind'],'回')
+        self.assertEqual(g.validate_play(1,mismatch,'hui')[0]['kind'],'回')
         mismatch[2]['suit']='H'
-        with self.assertRaises(RuleError):g.validate_play(3,mismatch,'hui')
+        with self.assertRaises(RuleError):g.validate_play(1,mismatch,'hui')
 
     def test_advanced_hui_wildcard_fills_body_suit_deficit(self):
         g=table(options={'advancedHui':True})
         lead=[{'id':'a'+str(i),'rank':13,'suit':s} for i,s in enumerate('SHC')]+cards([3],'D','u')
         reply=cards([12],'S','b')+cards([12],'H','c')+cards([14],'S','w')+cards([15],'D','v')
-        g.hands[0]=lead+cards([10],prefix='x');g.hands[3]=reply+cards([9],prefix='y')
+        g.hands[0]=lead+cards([10],prefix='x');g.hands[1]=reply+cards([9],prefix='y')
         g.action(0,'play',[c['id'] for c in lead])
         declaration={'w0':{'rank':12,'suit':'C'}}
-        self.assertEqual(g.validate_play(3,reply,'hui',declaration)[0]['kind'],'回')
-        with self.assertRaises(RuleError):g.validate_play(3,reply,'hui',{'w0':{'rank':12,'suit':'D'}})
-        self.assertTrue(any(m['action']=='hui' and set(m['ids'])=={c['id'] for c in reply} and m['wildcard']==declaration for m in g.candidates(3)))
+        self.assertEqual(g.validate_play(1,reply,'hui',declaration)[0]['kind'],'回')
+        with self.assertRaises(RuleError):g.validate_play(1,reply,'hui',{'w0':{'rank':12,'suit':'D'}})
+        self.assertTrue(any(m['action']=='hui' and set(m['ids'])=={c['id'] for c in reply} and m['wildcard']==declaration for m in g.candidates(1)))
 
     def test_advanced_hui_and_urgent_usage_boundary(self):
-        g=table(options={'advancedHui':True});g.hands[0]=cards([7,7,9],prefix='a');g.hands[3]=cards([5,5,9],prefix='b');g.hands[2]=cards([6,6,9],prefix='c')
-        g.action(0,'play',['a0','a1']);g.action(3,'hui',['b0','b1']);g.action(2,'play',['c0','c1'])
+        g=table(options={'advancedHui':True});g.hands[0]=cards([7,7,9],prefix='a');g.hands[1]=cards([5,5,9],prefix='b');g.hands[2]=cards([6,6,9],prefix='c')
+        g.action(0,'play',['a0','a1']);g.action(1,'hui',['b0','b1']);g.action(2,'play',['c0','c1'])
         self.assertEqual(g.last['kind'],'对子')
-        g=table();g.hands[0]=cards([7],prefix='a');g.hands[3]=cards([8,9],prefix='b');g.hands[2]=cards([18,6,7],prefix='c');g.hands[1]=cards([7,7,9],prefix='d')
-        g.action(0,'play',['a0']);g.action(3,'play',['b0']);g.action(2,'urgent',['c0','c1'],target=3)
-        with self.assertRaises(RuleError):g.action(1,'auto',['d0','d1'])
-        with self.assertRaises(RuleError):g.action(2,'urgent',['c2'],target=3)
+        g=table();g.hands[0]=cards([7],prefix='a');g.hands[1]=cards([8,9],prefix='b');g.hands[2]=cards([18,6,7],prefix='c');g.hands[3]=cards([7,7,9],prefix='d')
+        g.action(0,'play',['a0']);g.action(1,'play',['b0']);g.action(2,'urgent',['c0','c1'],target=1)
+        with self.assertRaises(RuleError):g.action(3,'auto',['d0','d1'])
+        with self.assertRaises(RuleError):g.action(2,'urgent',['c2'],target=1)
 
     def test_autoplay_handles_human_priority_and_can_return_to_manual(self):
         g=table('basic');g.interactive=True;g.turn=2
@@ -783,34 +808,34 @@ class Rules(unittest.TestCase):
     def test_special_chain_skips_only_players_without_response_or_urgent(self):
         for mode in ('basic', 'standard'):
             g=table(mode); g.turn=0
-            g.hands[0]=cards([5,9],prefix='a');g.hands[3]=cards([5,5,9],prefix='b')
-            g.hands[2]=cards([6,7],prefix='c');g.hands[1]=cards([5,8],prefix='d')
-            g.action(0,'play',['a0']);g.action(3,'cross',['b0','b1'])
+            g.hands[0]=cards([5,9],prefix='a');g.hands[1]=cards([5,5,9],prefix='b')
+            g.hands[2]=cards([6,7],prefix='c');g.hands[3]=cards([5,8],prefix='d')
+            g.action(0,'play',['a0']);g.action(1,'cross',['b0','b1'])
             self.assertEqual(g.turn,2);self.assertTrue(g.forced_pass())
-            g.action(g.turn,'pass');self.assertEqual(g.turn,1);self.assertFalse(g.forced_pass())
-            g.action(1,'hook',['d0']);self.assertFalse(g.forced_pass())
-            g.action(1,'play',['d1']);self.assertFalse(g.forced_pass())
+            g.action(g.turn,'pass');self.assertEqual(g.turn,3);self.assertFalse(g.forced_pass())
+            g.action(3,'hook',['d0']);self.assertFalse(g.forced_pass())
+            g.action(3,'play',['d1']);self.assertFalse(g.forced_pass())
         g=table();g.turn=0
-        g.hands[0]=cards([5,9],prefix='a');g.hands[3]=cards([5,5,9],prefix='b')
+        g.hands[0]=cards([5,9],prefix='a');g.hands[1]=cards([5,5,9],prefix='b')
         g.hands[2]=cards([18,7,8],prefix='c')
-        g.action(0,'play',['a0']);g.action(3,'cross',['b0','b1'])
+        g.action(0,'play',['a0']);g.action(1,'cross',['b0','b1'])
         self.assertFalse(g.forced_pass())
-        g.action(2,'urgent',['c0','c1'],target=1)
+        g.action(2,'urgent',['c0','c1'],target=3)
         self.assertTrue(g.forced_pass())
         g.hands[2]=cards([14],'S','w')+cards([9],prefix='x')
         self.assertTrue(g.forced_pass())
 
     def test_declining_priority_hook_still_allows_hook_on_own_turn(self):
         for mode in ('basic', 'standard'):
-            g=table(mode);g.interactive=True;g.turn=3
+            g=table(mode);g.interactive=True;g.turn=1
             for seat in (1,2,3):g.players[seat]['bot']=True
-            g.hands[3]=cards([5,8],prefix='d');g.hands[2]=cards([5,5,9],prefix='c')
-            g.hands[1]=cards([6,7],prefix='b');g.hands[0]=cards([5,9],prefix='a')
-            g.action(3,'play',['d0']);g.action(2,'cross',['c0','c1'])
+            g.hands[1]=cards([5,8],prefix='d');g.hands[2]=cards([5,5,9],prefix='c')
+            g.hands[3]=cards([6,7],prefix='b');g.hands[0]=cards([5,9],prefix='a')
+            g.action(1,'play',['d0']);g.action(2,'cross',['c0','c1'])
             self.assertEqual(g.priority['pending'],[0])
             g.action(0,'pass')
             with self.assertRaises(RuleError):g.action(0,'auto',['a0'])
-            self.assertTrue(g.forced_pass());g.action(1,'pass')
+            self.assertTrue(g.forced_pass());g.action(3,'pass')
             self.assertEqual(g.turn,0)
             self.assertFalse(g.forced_pass())
             self.assertEqual(g.priority_moves(0),[])
@@ -821,27 +846,27 @@ class Rules(unittest.TestCase):
         for next_play in (False, True):
             g=table();g.interactive=True;g.turn=2
             for seat in (1,2,3):g.players[seat]['bot']=True
-            g.hands[2]=cards([5,9],prefix='c');g.hands[1]=cards([6,8],prefix='b')
+            g.hands[2]=cards([5,9],prefix='c');g.hands[3]=cards([6,8],prefix='b')
             g.hands[0]=cards([5,5,6,6,8],prefix='a')
             g.action(2,'play',['c0']);g.action(0,'pass')
             if next_play:
-                g.action(1,'play',['b0'])
+                g.action(3,'play',['b0'])
                 self.assertTrue(any(m['action']=='cross' for m in g.candidates(0)))
             else:
-                g.action(1,'pass')
+                g.action(3,'pass')
                 self.assertTrue(any(m['action']=='play' and m['ids']==['a4'] for m in g.candidates(0)))
                 self.assertTrue(any(m['action']=='cross' for m in g.candidates(0)))
                 self.assertEqual(g.priority_moves(0),[])
             self.assertEqual(g.priority_declined,{0:1})
 
     def test_declining_hook_keeps_urgent_gift_available(self):
-        g=table();g.interactive=True;g.turn=3
+        g=table();g.interactive=True;g.turn=1
         for seat in (1,2,3):g.players[seat]['bot']=True
-        g.hands[3]=cards([5,8],prefix='d');g.hands[2]=cards([5,5,9],prefix='c')
-        g.hands[1]=cards([6,7],prefix='b');g.hands[0]=cards([5,18,9],prefix='a')
-        g.action(3,'play',['d0']);g.action(2,'cross',['c0','c1']);g.action(0,'pass');g.action(1,'pass')
+        g.hands[1]=cards([5,8],prefix='d');g.hands[2]=cards([5,5,9],prefix='c')
+        g.hands[3]=cards([6,7],prefix='b');g.hands[0]=cards([5,18,9],prefix='a')
+        g.action(1,'play',['d0']);g.action(2,'cross',['c0','c1']);g.action(0,'pass');g.action(3,'pass')
         self.assertFalse(g.forced_pass())
-        g.action(0,'urgent',['a1','a2'],target=1)
+        g.action(0,'urgent',['a1','a2'],target=3)
         self.assertFalse(g.forced_pass())
         g.action(0,'auto',['a0'])
         self.assertEqual(g.last['special'],'hook')
@@ -849,32 +874,32 @@ class Rules(unittest.TestCase):
     def test_unanswered_cross_auto_passes_back_to_owner_or_partner(self):
         for finished in (False, True):
             g=table('basic');g.turn=0
-            g.hands[0]=cards([5,9],prefix='a');g.hands[3]=cards([5,5]+([] if finished else [8]),prefix='b')
-            g.hands[2]=cards([6,7],prefix='c');g.hands[1]=cards([6,8],prefix='d')
-            g.action(0,'play',['a0']);g.action(3,'cross',['b0','b1'])
+            g.hands[0]=cards([5,9],prefix='a');g.hands[1]=cards([5,5]+([] if finished else [8]),prefix='b')
+            g.hands[2]=cards([6,7],prefix='c');g.hands[3]=cards([6,8],prefix='d')
+            g.action(0,'play',['a0']);g.action(1,'cross',['b0','b1'])
             skipped=[]
             while g.forced_pass():
                 skipped.append(g.turn);g.action(g.turn,'pass')
-            self.assertEqual(skipped,[2,1,0]);self.assertIsNone(g.last)
-            self.assertEqual(g.turn,1 if finished else 3)
+            self.assertEqual(skipped,[2,3,0]);self.assertIsNone(g.last)
+            self.assertEqual(g.turn,3 if finished else 1)
             self.assertFalse(g.forced_pass())
             g.action(g.turn,'play',[g.hands[g.turn][0]['id']])
 
     def test_dead_and_other_specials_keep_legal_responses_and_free_lead(self):
         g=table(options={'advancedDead':True});g.turn=0
-        g.hands[0]=cards([5,5,8],prefix='a');g.hands[3]=cards([5,5,5,9],prefix='b')
-        g.action(0,'play',['a0','a1']);g.action(3,'dead',['b0','b1','b2'])
-        self.assertEqual(g.turn,3);self.assertFalse(g.forced_pass())
-        g.action(3,'play',['b3']);self.assertFalse(g.forced_pass())
-        g=table(options={'advancedDead':True});g.turn=0
-        g.hands[0]=cards([5,5,8],prefix='a');g.hands[3]=cards([5,5,5],prefix='b')
-        g.action(0,'play',['a0','a1']);g.action(3,'dead',['b0','b1','b2'])
+        g.hands[0]=cards([5,5,8],prefix='a');g.hands[1]=cards([5,5,5,9],prefix='b')
+        g.action(0,'play',['a0','a1']);g.action(1,'dead',['b0','b1','b2'])
         self.assertEqual(g.turn,1);self.assertFalse(g.forced_pass())
-        g.action(1,'play',[g.hands[1][0]['id']])
+        g.action(1,'play',['b3']);self.assertFalse(g.forced_pass())
+        g=table(options={'advancedDead':True});g.turn=0
+        g.hands[0]=cards([5,5,8],prefix='a');g.hands[1]=cards([5,5,5],prefix='b')
+        g.action(0,'play',['a0','a1']);g.action(1,'dead',['b0','b1','b2'])
+        self.assertEqual(g.turn,3);self.assertFalse(g.forced_pass())
+        g.action(3,'play',[g.hands[3][0]['id']])
         g=table();g.turn=0
-        g.hands[0]=cards([5,5,8],prefix='a');g.hands[3]=cards([5,9],prefix='b')
+        g.hands[0]=cards([5,5,8],prefix='a');g.hands[1]=cards([5,9],prefix='b')
         g.hands[2]=cards([6,7],prefix='c')
-        g.action(0,'play',['a0','a1']);g.action(3,'dot',['b0'])
+        g.action(0,'play',['a0','a1']);g.action(1,'dot',['b0'])
         self.assertTrue(g.forced_pass())
         g.hands[2]=cards([15,7],prefix='c');self.assertFalse(g.forced_pass())
 
@@ -940,33 +965,33 @@ class Rules(unittest.TestCase):
 
     def test_urgent_and_announcements(self):
         g=table();g.hands[0]=cards([18,6,9],prefix='a')
-        g.action(0,'urgent',['a0','a1'],target=3)
-        self.assertEqual(g.turn,0);self.assertEqual(len(g.hands[3]),6)
+        g.action(0,'urgent',['a0','a1'],target=1)
+        self.assertEqual(g.turn,0);self.assertEqual(len(g.hands[1]),6)
         self.assertEqual(g.report_counts[0],1)
         self.assertFalse(any('爆牌' in l for l in g.log))
         self.assertTrue(any('赠送【红桃6】' in l for l in g.log))
         self.assertIsNone(g.last)
         g.action(0,'play',['a2']);self.assertEqual(g.last['ranks'],[9])
-        g=table();g.hands[0]=cards([8],prefix='a');g.hands[3]=cards([18,18,6,7,9],prefix='b')
+        g=table();g.hands[0]=cards([8],prefix='a');g.hands[1]=cards([18,18,6,7,9],prefix='b')
         g.action(0,'play',['a0']);previous=g.last
-        g.action(3,'urgent',['b0','b2'],target=2)
-        g.action(3,'urgent',['b1','b3'],target=1)
-        self.assertEqual(g.turn,3);self.assertEqual(g.last,previous)
+        g.action(1,'urgent',['b0','b2'],target=2)
+        g.action(1,'urgent',['b1','b3'],target=3)
+        self.assertEqual(g.turn,1);self.assertEqual(g.last,previous)
         self.assertEqual(g.last_seat,0);self.assertEqual(g.passes,set())
-        g.action(3,'play',['b4']);self.assertEqual(g.last['ranks'],[9])
+        g.action(1,'play',['b4']);self.assertEqual(g.last['ranks'],[9])
         g=table();g.hands[0]=cards([18,6],prefix='a');g.action(0,'play',['a1'])
-        self.assertIn(0,g.urgent_last);self.assertEqual(g.turn,3)
-        g=table();g.hands[0]=cards([18,6],prefix='a');g.action(0,'urgent',['a0','a1'],target=3)
-        self.assertEqual(g.turn,3)
+        self.assertIn(0,g.urgent_last);self.assertEqual(g.turn,1)
+        g=table();g.hands[0]=cards([18,6],prefix='a');g.action(0,'urgent',['a0','a1'],target=1)
+        self.assertEqual(g.turn,1)
 
     def test_each_seat_retains_only_latest_public_play(self):
-        g=table();g.hands[0]=cards([6,10,11],prefix='a');g.hands[1]=cards([9,12],prefix='b');g.hands[2]=cards([8,13],prefix='c');g.hands[3]=cards([7,14],prefix='d')
-        for s in (0,3,2,1):g.action(s,'play',[chr(97+s)+'0'])
+        g=table();g.hands[0]=cards([6,10,11],prefix='a');g.hands[1]=cards([7,14],prefix='b');g.hands[2]=cards([8,13],prefix='c');g.hands[3]=cards([9,12],prefix='d')
+        for s in range(4):g.action(s,'play',[chr(97+s)+'0'])
         g.action(0,'play',['a1'])
         self.assertEqual(g.play_number,5)
-        self.assertEqual([p['order'] for p in g.seat_plays],[5,4,3,2])
+        self.assertEqual([p['order'] for p in g.seat_plays],[5,2,3,4])
         self.assertEqual(g.seat_plays[0]['cards'][0]['id'],'a1')
-        for s in (3,2,1):g.action(s,'pass')
+        for s in range(1,4):g.action(s,'pass')
         self.assertIsNone(g.last);self.assertEqual(g.play_number,5)
         view=g.view(2)
         self.assertEqual(len(view['seatPlays']),4)
@@ -978,24 +1003,42 @@ class Rules(unittest.TestCase):
         for mode in ('basic','standard'):
             g=table(mode);g.hands[0]=cards([6],prefix='a');g.hands[2]=cards([8],prefix='c')
             self.assertIsNone(g.view(0)['remainingHands'])
-            g.action(0,'auto',['a0']);g.action(3,'pass');g.action(2,'auto',['c0'])
+            g.action(0,'auto',['a0']);g.action(1,'pass');g.action(2,'auto',['c0'])
             self.assertEqual(g.phase,'over');self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[2,0]);self.assertEqual(g.next_main,5)
-            self.assertEqual(len(g.hands[1]),5);self.assertEqual(len(g.hands[3]),5)
+            self.assertEqual(len(g.hands[3]),5);self.assertEqual(len(g.hands[1]),5)
             for viewer in range(4):
                 revealed=g.view(viewer)['remainingHands']
                 self.assertEqual([len(h) for h in revealed],[0,5,0,5])
-                self.assertEqual({c['id'] for c in revealed[1]},{c['id'] for c in g.hands[1]})
-            with self.assertRaises(RuleError):g.action(1,'pass')
-        g=table();g.hands[0]=cards([6],prefix='a');g.hands[3]=cards([7],prefix='d')
-        g.action(0,'auto',['a0']);g.action(3,'auto',['d0'])
+                self.assertEqual({c['id'] for c in revealed[3]},{c['id'] for c in g.hands[3]})
+            with self.assertRaises(RuleError):g.action(3,'pass')
+        g=table();g.hands[0]=cards([6],prefix='a');g.hands[1]=cards([7],prefix='d')
+        g.action(0,'auto',['a0']);g.action(1,'auto',['d0'])
         self.assertEqual(g.phase,'play');self.assertIsNone(g.view(0)['remainingHands'])
 
     def test_team_winner_and_scoring(self):
-        g=table();g.hands[0]=cards([5],prefix='a');g.hands[1]=cards([8],prefix='b');g.hands[2]=cards([7],prefix='c');g.hands[3]=cards([6],prefix='d')
-        for seat in (0,3,2):g.action(seat,'play',[chr(97+seat)+'0'])
+        g=table();g.hands[0]=cards([5],prefix='a');g.hands[1]=cards([6],prefix='b');g.hands[2]=cards([7],prefix='c');g.hands[3]=cards([8],prefix='d')
+        for seat in (0,1,2):g.action(seat,'play',[chr(97+seat)+'0'])
         self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[1,0]);self.assertEqual(g.next_main,4)
-        g=table();g.finished=[0,1];g.hands[0]=[];g.hands[1]=[];g.hands[3]=cards([8],prefix='d');g.turn=3
-        g.action(3,'play',['d0']);self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[0,0]);self.assertEqual(g.next_main,3)
+        g=table();g.finished=[0,3];g.hands[0]=[];g.hands[3]=[];g.hands[1]=cards([8],prefix='d');g.turn=1
+        g.action(1,'play',['d0']);self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[0,0]);self.assertEqual(g.next_main,3)
+
+    def test_trio_grades_advance_as_players_finish(self):
+        game = table('trio')
+        game.scores = [3, 1, 5]
+        game.turn = 1
+        game.hands = [cards([8, 9], prefix='third'), cards([5], prefix='first'), cards([7], prefix='second')]
+        game.action(1, 'play', ['first0'])
+        self.assertEqual(game.view(0)['scores'], [3, 3, 5])
+        game.action(2, 'play', ['second0'])
+        self.assertEqual(game.view(0)['scores'], [3, 3, 6])
+        self.assertEqual((game.phase, game.winner, game.next_main), ('over', [1], 6))
+
+    def test_trio_urgent_last_does_not_give_grade_to_an_unfinished_player(self):
+        game = table('trio')
+        game.hands = [cards([5], prefix='first'), cards([6, 7], prefix='still-playing'), cards([18], 'U', 'urgent')]
+        game.action(0, 'play', ['first0'])
+        self.assertEqual(game.phase, 'over')
+        self.assertEqual((game.finished, game.scores), ([0, 1, 2], [2, 0, 0]))
 
     def test_first_finisher_team_upgrade_all_orders(self):
         for mode in ('basic','standard'):
@@ -1059,9 +1102,9 @@ class Rules(unittest.TestCase):
         moves=g.candidates(0)
         self.assertTrue(any(m['label']=='顺子' and len(m['ids'])==5 for m in moves))
         g=table(options={'advancedHui':True});g.hands[0]=cards([7,7,9],prefix='a')
-        g.hands[3]=cards([5,5],'C','b')+cards([5,5],'H','c')
+        g.hands[1]=cards([5,5],'C','b')+cards([5,5],'H','c')
         g.action(0,'play',['a0','a1'])
-        self.assertTrue(any(m['action']=='hui' and set(m['ids'])=={'c0','c1'} for m in g.candidates(3)))
+        self.assertTrue(any(m['action']=='hui' and set(m['ids'])=={'c0','c1'} for m in g.candidates(1)))
         g=table('landlord');g.hands[0]=cards([6,6,6,6,8,9],prefix='a')
         self.assertTrue(any(m['label']=='四带二' and len(m['ids'])==6 for m in g.candidates(0)))
 
@@ -1106,22 +1149,22 @@ class Rules(unittest.TestCase):
         g.hands[0]=cards([3,4,5,6,7,8,8,8,9,9,15],prefix='a')
         move=g.bot_action(0)
         self.assertEqual([c['rank'] for c in g.hands[0] if c['id'] in move['ids']],[3,4,5,6,7])
-        g=table('landlord');g.landlord=0;g.turn=2
-        g.hands[2]=cards([6,8],prefix='c');g.action(2,'play',['c0'])
-        g.hands[1]=cards([7,7,9,15,16,17],prefix='b')
+        g=table('landlord');g.landlord=0;g.turn=1
+        g.hands[1]=cards([6,8],prefix='c');g.action(1,'play',['c0'])
+        g.hands[2]=cards([7,7,9,15,16,17],prefix='b')
         # Farmers pass on a safe partner's lead, even with playable larger cards.
-        self.assertEqual(g.bot_action(1),{'action':'pass'})
-        g.landlord=2;g.hands[2]=cards([8,10,11,12],prefix='c')
-        move=g.bot_action(1)
+        self.assertEqual(g.bot_action(2),{'action':'pass'})
+        g.landlord=1;g.hands[1]=cards([8,10,11,12],prefix='c')
+        move=g.bot_action(2)
         self.assertEqual(move['ids'],['b2'])
-        g.hands[1]=cards([7,7,7,7,9,15],prefix='b')
-        self.assertEqual(g.bot_action(1)['ids'],['b4'])
-        g.hands[2]=cards([8],prefix='c')
-        self.assertEqual(g.bot_action(1)['ids'],['b5'])
+        g.hands[2]=cards([7,7,7,7,9,15],prefix='b')
+        self.assertEqual(g.bot_action(2)['ids'],['b4'])
+        g.hands[1]=cards([8],prefix='c')
+        self.assertEqual(g.bot_action(2)['ids'],['b5'])
         # Hidden opponent ranks do not affect the decision; their public count does.
-        g.hands[2]=cards([17],prefix='c')
-        self.assertEqual(g.bot_action(1)['ids'],['b5'])
-        g.hands[1]=cards([7],prefix='b')
-        self.assertEqual(g.bot_action(1)['ids'],['b0'])
+        g.hands[1]=cards([17],prefix='c')
+        self.assertEqual(g.bot_action(2)['ids'],['b5'])
+        g.hands[2]=cards([7],prefix='b')
+        self.assertEqual(g.bot_action(2)['ids'],['b0'])
 
 if __name__=='__main__':unittest.main()

@@ -26,6 +26,14 @@ test('music shares timeline and crossfades at 30% without restarting either trac
 test('missing tension asset retains match music and refresh uses original counts',async()=>{
   const f=await fixture({table:'/table.mp3'});f.audio.observe(room([2,4,5,5]));f.advance(1500);assert.equal(f.tracks[0].volume,.4);
 });
+test('hidden hand counts use the server signal for the tension track',async()=>{
+ const f=await fixture(), r=room([10,null,null,null]);
+ f.audio.observe(r);f.advance(1500);
+ const tension=f.tracks.find(t=>t.src==='/tension.mp3');
+ assert.equal(tension.volume,0);
+ r.game.tension=true;f.audio.observe(r);f.advance(1500);
+ assert.equal(tension.volume,.4);
+});
 test('state polling does not repeat play/pass voices or settlement sounds',async()=>{
   const f=await fixture(),r=room();f.audio.observe(r);const dealt=f.tones.length;f.audio.observe(r);assert.equal(f.tones.length,dealt);
   r.game.seatPlays[1]={order:1,kind:'三带一对',ranks:[6,6,6,8,8]};f.audio.observe(r);assert.equal(f.spoken.at(-1).text,'三带一对');

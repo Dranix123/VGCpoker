@@ -153,7 +153,7 @@ class ConveyorRules(unittest.TestCase):
 
     def test_shadow_suppresses_target_skills_until_skipped_action_ends(self):
         g=self.game('shadow','leap','balance','ascend');c=self.table(g,[[4,5],[7],[8],[9]])
-        c.play_number=1;c.resources[0]['covered']=1;c.free_lead()
+        c.play_number=1;c.resources[0]['covered']=3;c.free_lead()
         self.assertEqual(c.resources[1]['skillBan'],1);self.assertEqual(c.resources[3]['skillBan'],1)
         self.assertFalse(c.skill(1,'leap'));self.assertEqual(c.effective_rank(1,7),7)
         c.turn=1;g.action(1,'pass')
@@ -162,27 +162,27 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(c.resources[3]['skillBan'],1)
 
     def test_shadow_stacks_each_disable_but_deduplicates_targets_per_trigger(self):
-        g=self.game('shadow','balance','shadow','pursuit');c=self.table(g,[[4,5],[7],[8],[9]])
-        c.play_number=1;c.resources[0]['covered']=3;c.free_lead()
-        self.assertEqual((c.resources[3]['skillBan'],c.resources[3]['ban']),(1,1))
-        c.turn=2;c.resources[2]['covered']=3;c.free_lead()
-        self.assertEqual((c.resources[3]['skillBan'],c.resources[3]['ban']),(2,2))
+        g=self.game('shadow','pursuit','shadow','balance');c=self.table(g,[[4,5],[7],[8],[9]])
+        c.play_number=1;c.resources[0]['covered']=1;c.free_lead()
+        self.assertEqual((c.resources[1]['skillBan'],c.resources[1]['ban']),(1,1))
+        c.turn=2;c.resources[2]['covered']=1;c.free_lead()
+        self.assertEqual((c.resources[1]['skillBan'],c.resources[1]['ban']),(2,2))
         for remaining in (1,0):
-            c.turn=3
-            with self.assertRaises(RuleError): g.action(3,'auto',[c.hands[3][0]['id']])
-            before=len(c.hands[3]);g.action(3,'pass')
-            self.assertEqual((c.resources[3]['skillBan'],c.resources[3]['ban']),(remaining,remaining))
-            self.assertEqual(len(c.hands[3]),before+1)
-        self.assertTrue(c.skill(3,'pursuit'))
+            c.turn=1
+            with self.assertRaises(RuleError): g.action(1,'auto',[c.hands[1][0]['id']])
+            before=len(c.hands[1]);g.action(1,'pass')
+            self.assertEqual((c.resources[1]['skillBan'],c.resources[1]['ban']),(remaining,remaining))
+            self.assertEqual(len(c.hands[1]),before+1)
+        self.assertTrue(c.skill(1,'pursuit'))
 
     def test_shadow_skip_from_cross_consumes_both_bans(self):
-        g=self.game('shadow','balance','money','pursuit');c=self.table(g,[[7,8],[9,10],[7,7,11],[12,13]])
-        g.action(0,'auto',[c.hands[0][0]['id']]);self.assertEqual(c.turn,3)
-        c.disable_skill(3)
-        before=len(c.hands[3]);g.action(2,'auto',[x['id'] for x in c.hands[2][:2]])
-        self.assertEqual((c.resources[3]['skillBan'],c.resources[3]['ban']),(0,0))
-        self.assertEqual(len(c.hands[3]),before+1)
-        self.assertEqual(c.seat_plays[3]['kind'],'禁手')
+        g=self.game('shadow','pursuit','money','balance');c=self.table(g,[[7,8],[12,13],[7,7,11],[9,10]])
+        g.action(0,'auto',[c.hands[0][0]['id']]);self.assertEqual(c.turn,1)
+        c.disable_skill(1)
+        before=len(c.hands[1]);g.action(2,'auto',[x['id'] for x in c.hands[2][:2]])
+        self.assertEqual((c.resources[1]['skillBan'],c.resources[1]['ban']),(0,0))
+        self.assertEqual(len(c.hands[1]),before+1)
+        self.assertEqual(c.seat_plays[1]['kind'],'禁手')
 
     def test_off_turn_urgent_silence_triggers_one_shadow_ban_and_respects_anchor(self):
         g=self.game('shadow','money','anchor','trade');c=self.table(g,[[4],[7],[8],[18,18,9]])
@@ -297,9 +297,9 @@ class ConveyorRules(unittest.TestCase):
         g=self.game();c=self.table(g,[[4,6],[7,9],[8,10],[5,11]])
         g.action(0,'auto',[c.hands[0][0]['id']])
         self.assertEqual(len(c.hands[0]),2)
-        self.assertEqual(c.turn,3)
-        g.action(3,'pass')
-        self.assertEqual(len(c.hands[3]),3)
+        self.assertEqual(c.turn,1)
+        g.action(1,'pass')
+        self.assertEqual(len(c.hands[1]),3)
         self.assertEqual(c.turn,2)
 
     def test_free_for_all_waits_for_third_finisher_and_rewards_first_two(self):
@@ -375,8 +375,8 @@ class ConveyorRules(unittest.TestCase):
     def test_finished_free_for_all_lead_goes_to_next_seat(self):
         g=self.game();c=self.table(g,[[17],[7,8],[9,10],[11,12]])
         g.action(0,'auto',[c.hands[0][0]['id']])
-        for owner in (3,2,1):g.action(owner,'pass')
-        self.assertIsNone(c.last);self.assertEqual(c.turn,3)
+        for owner in (1,2,3):g.action(owner,'pass')
+        self.assertIsNone(c.last);self.assertEqual(c.turn,1)
 
     def test_twins_share_one_individual_grade_and_one_finish_place(self):
         g=self.game('twins');c=g.core;c.phase='play';c.pending=[]
@@ -398,11 +398,12 @@ class ConveyorRules(unittest.TestCase):
         for skill,hand in [('balance',[18,7,8]),('balance',[(14,'S'),7,8]),('chase_force',[18,7,8])]:
             twins = skill == 'chase_force'
             g=self.game(skill,'gift','anchor','twins' if twins else 'formless')
-            hands=[hand,[6,9],[5,5,9],[5,8]]
+            hands=[hand,[5,8],[5,5,9],[6,9]]
             if twins: hands.append([8,9])
             c=self.table(g,hands)
-            c.turn=3
-            g.action(3,'play',[c.hands[3][0]['id']]);g.action(2,'cross',[x['id'] for x in c.hands[2][:2]]);g.action(1,'pass')
+            c.turn=1
+            g.action(1,'play',[c.hands[1][0]['id']]);g.action(2,'cross',[x['id'] for x in c.hands[2][:2]]);g.action(3,'pass')
+            if twins: c.action(4,'pass')
             self.assertEqual(c.turn,0);self.assertFalse(c.forced_pass(),skill)
             c.resources[0]['ban']=1;self.assertTrue(c.forced_pass())
 
@@ -552,7 +553,7 @@ class ConveyorRules(unittest.TestCase):
     def test_balance_replaces_ordinary_deal(self):
         g=self.game('balance');c=self.table(g,[[4,5,6],[7],[8],[9]])
         g.action(0,'skill',[c.hands[0][0]['id']])
-        self.assertEqual(len(c.hands[0]),3);self.assertEqual(len(c.pile)+sum(len(q.get('cards',[])) for q in c.pending if q['kind']=='stars'),39);self.assertEqual(c.turn,3)
+        self.assertEqual(len(c.hands[0]),3);self.assertEqual(len(c.pile)+sum(len(q.get('cards',[])) for q in c.pending if q['kind']=='stars'),39);self.assertEqual(c.turn,1)
 
     def test_balance_requires_enough_pile_cards_for_a_full_exchange(self):
         g=self.game('balance','equilibrium','anchor','anchor')
@@ -666,19 +667,19 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(c.resources[0]['marks'],7)
 
     def test_keep_one_skills_cannot_reveal_or_open(self):
-        g=self.game('redirect','anchor','anchor','scavenge')
-        c=self.table(g,[[(3,'S')],[7,8],[8,9],[(3,'S')]])
+        g=self.game('redirect','scavenge','anchor','anchor')
+        c=self.table(g,[[(3,'S')],[(3,'S')],[8,9],[7,8]])
         c.phase='setup'
-        for seat in (0,3):
+        for seat in (0,1):
             self.assertFalse(c.can_reveal(seat))
             with self.assertRaises(RuleError):g.action(seat,'reveal')
-        with patch('conveyor.random.choice',side_effect=lambda seats:seats[0]) as choose:
+        with patch('conveyor.random.choice',side_effect=lambda seats:seats[-1]) as choose:
             c.finish_setup()
-        choose.assert_called_once_with([1,2])
-        self.assertEqual(c.turn,1)
+        choose.assert_called_once_with([2,3])
+        self.assertEqual(c.turn,3)
         with self.assertRaisesRegex(RuleError,'不能首出'):
             c.validate_play(0,c.hands[0])
-        g.action(1,'play',[c.hands[1][0]['id']])
+        g.action(3,'play',[c.hands[3][0]['id']])
         self.assertEqual(c.turn,0)
         self.assertTrue(c.candidates(0))
 
@@ -691,7 +692,7 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual([c.resources[s]['turns'] for s in (2,3)],[2,2])
 
     def test_inherited_opening_advances_past_consecutive_keep_one_seats(self):
-        players=self.game('redirect','anchor','anchor','scavenge').players
+        players=self.game('redirect','scavenge','anchor','anchor').players
         g=ConveyorGame('conveyor',players,{'skillDlc':[1,3]},previous={'first':0})
         self.assertEqual(g.core.first,2)
 
@@ -785,11 +786,11 @@ class ConveyorRules(unittest.TestCase):
             with self.subTest(skill=skill):
                 g=self.game(skill);c=self.table(g,[[4,6],[7,9,10],[8],[9]])
                 if skill=='redirect':
-                    c=self.table(g,[[7,9],[7,9,10],[8],[4,9]])
-                    c.turn=3
-                    g.action(3,'auto',[c.hands[3][0]['id']])
+                    c=self.table(g,[[7,9],[4,9,10],[8],[7,9]])
+                    c.turn=1
+                    g.action(1,'auto',[c.hands[1][0]['id']])
                     g.action(2,'pass')
-                    g.action(1,'pass')
+                    g.action(3,'pass')
                 g.action(0,'auto',[c.hands[0][0]['id']])
                 self.assertEqual(c.pending[0]['kind'],'deal')
                 if skill=='redirect':
@@ -902,35 +903,35 @@ class ConveyorRules(unittest.TestCase):
 
     def test_suitmark_triggers_on_single_suit_normal_play_and_special_reply(self):
         for prior,reply,kind in (([6],[(8,'S')],'play'),([8],[(8,'S'),(8,'S')],'cross')):
-            g=self.game('suitmark');c=self.table(g,[reply+[9],prior+[10],[10],[11]])
-            c.turn=1
-            g.action(1,'play',[c.hands[1][0]['id']])
+            g=self.game('suitmark','anchor','anchor','anchor');c=self.table(g,[reply+[9],[11],[10],prior+[10]])
+            c.turn=3
+            g.action(3,'play',[c.hands[3][0]['id']])
             g.action(0,'auto',[card['id'] for card in c.hands[0][:len(reply)]])
             self.assertEqual(c.last['special'],kind)
-            self.assertEqual(c.resources[1]['suits'],['S'])
+            self.assertEqual(c.resources[3]['suits'],['S'])
             self.assertFalse(c.pending)
 
     def test_suitmark_joker_without_suit_still_offers_a_mark(self):
-        g=self.game('suitmark');c=self.table(g,[[(17,'J'),9],[7,10],[10],[11]])
-        c.turn=1;g.action(1,'play',[c.hands[1][0]['id']])
+        g=self.game('suitmark','anchor','anchor','anchor');c=self.table(g,[[(17,'J'),9],[11],[10],[7,10]])
+        c.turn=3;g.action(3,'play',[c.hands[3][0]['id']])
         g.action(0,'auto',[c.hands[0][0]['id']])
         self.assertEqual(c.pending[0]['suits'],list('SHCD'))
         g.action(0,'choice',suit='C')
-        self.assertEqual(c.resources[1]['suits'],['C'])
+        self.assertEqual(c.resources[3]['suits'],['C'])
 
     def test_suitmark_choice_is_from_played_suits_and_resolves_immediately(self):
-        g=self.game('suitmark');c=self.table(g,[[(8,'S'),(8,'H'),9],[7,7,10],[10],[11]])
-        c.turn=1
-        g.action(1,'play',[x['id'] for x in c.hands[1][:2]])
+        g=self.game('suitmark','anchor','anchor','anchor');c=self.table(g,[[(8,'S'),(8,'H'),9],[11],[10],[7,7,10]])
+        c.turn=3
+        g.action(3,'play',[x['id'] for x in c.hands[3][:2]])
         g.action(0,'play',[x['id'] for x in c.hands[0][:2]])
         self.assertEqual(c.pending[0]['kind'],'suitmark')
         with self.assertRaises(RuleError):g.action(0,'choice',suit='D')
-        g.action(0,'choice',suit='H');self.assertEqual(c.resources[1]['suits'],['H'])
-        c.offer(0,'suitmark','烙印',target=1,suits=['S','H'])
-        before=len(c.hands[1]);g.action(0,'choice',suit='S')
-        self.assertEqual(c.resources[1]['suits'],[])
-        if c.pending: g.action(1,'choice',[c.pending[0]['cards'][0]['id']])
-        self.assertEqual(len(c.hands[1]),before+1)
+        g.action(0,'choice',suit='H');self.assertEqual(c.resources[3]['suits'],['H'])
+        c.offer(0,'suitmark','烙印',target=3,suits=['S','H'])
+        before=len(c.hands[3]);g.action(0,'choice',suit='S')
+        self.assertEqual(c.resources[3]['suits'],[])
+        if c.pending: g.action(3,'choice',[c.pending[0]['cards'][0]['id']])
+        self.assertEqual(len(c.hands[3]),before+1)
 
     def test_binding_partners_are_public_but_their_hands_remain_private(self):
         g=self.game('bond');g.core.bonds=[dict(owner=0,seats=[0,1])]
@@ -976,15 +977,15 @@ class ConveyorRules(unittest.TestCase):
         g=self.game();c=self.table(g,[[15,4],[7],[8],[18]])
         g.action(0,'auto',[c.hands[0][0]['id']])
         g.action(3,'urgent',[x['id'] for x in c.hands[3]],effect='shield')
-        self.assertEqual(c.turn,2)
-        g.action(2,'pass');g.action(1,'pass')
+        self.assertEqual(c.turn,1)
+        g.action(1,'pass');g.action(2,'pass')
         self.assertEqual(c.turn,0);self.assertIsNone(c.last)
         g.action(0,'auto',[c.hands[0][0]['id']])
 
     def test_urgent_finish_after_everyone_else_passed_restores_free_lead(self):
-        g=self.game();c=self.table(g,[[15,4],[18],[8],[7]])
-        g.action(0,'auto',[c.hands[0][0]['id']]);g.action(3,'pass');g.action(2,'pass')
-        g.action(1,'urgent',[x['id'] for x in c.hands[1]],effect='shield')
+        g=self.game();c=self.table(g,[[15,4],[7],[8],[18]])
+        g.action(0,'auto',[c.hands[0][0]['id']]);g.action(1,'pass');g.action(2,'pass')
+        g.action(3,'urgent',[x['id'] for x in c.hands[3]],effect='shield')
         self.assertEqual(c.turn,0);self.assertIsNone(c.last)
         g.action(0,'auto',[c.hands[0][0]['id']])
 
@@ -1037,21 +1038,21 @@ class ConveyorRules(unittest.TestCase):
     def test_off_turn_press_and_hook_draw_for_every_other_active_actor(self):
         for kind, starter, actor_cards, actor in (
             ('press', [6,6], [15,9], 2),
-            ('hook', [6], [6,9], 1),
+            ('hook', [6], [6,9], 3),
             ('dead', [6,6], [6,6,6,9], 2),
         ):
             with self.subTest(kind=kind):
-                hands = [starter+[8], [10,11], [12,13], [6,6,14]]
+                hands = [starter+[8], [6,6,14], [12,13], [10,11]]
                 hands[actor] = actor_cards
                 g = self.game(*['anchor']*4)
                 c = self.table(g,hands)
                 g.action(0,'play',[card['id'] for card in c.hands[0][:len(starter)]])
                 if kind == 'press':
-                    g.action(3,'dot',[c.hands[3][0]['id']])
+                    g.action(1,'dot',[c.hands[1][0]['id']])
                     with self.assertRaises(RuleError):
                         c.validate_play(2,[dict(id=str(i),rank=9,suit='H') for i in range(4)],'play')
                 if kind == 'hook':
-                    g.action(3,'cross',[card['id'] for card in c.hands[3][:2]])
+                    g.action(1,'cross',[card['id'] for card in c.hands[1][:2]])
                 before = [r['turns'] for r in c.resources]
                 g.action(actor,kind,[card['id'] for card in c.hands[actor][:-1]])
                 self.assertEqual(c.turn,actor)
@@ -1062,29 +1063,29 @@ class ConveyorRules(unittest.TestCase):
 
     def test_finishing_with_press_keeps_the_play_and_deals_to_survivors(self):
         g = self.game(*['anchor']*4)
-        c = self.table(g,[[6,6,8],[10],[15],[6,13]])
+        c = self.table(g,[[6,6,8],[6,13],[15],[10]])
         g.action(0,'play',[card['id'] for card in c.hands[0][:2]])
-        g.action(3,'dot',[c.hands[3][0]['id']])
+        g.action(1,'dot',[c.hands[1][0]['id']])
         before = len(c.pile)
         g.action(2,'press',[c.hands[2][0]['id']])
         self.assertEqual(c.finished,[2])
         self.assertEqual(c.seat_plays[2]['kind'],'压')
         self.assertEqual(len(c.pile),before-3)
-        self.assertEqual(c.turn,1)
+        self.assertEqual(c.turn,3)
         self.conservation(g)
 
     def test_hook_keeps_recross_window_and_only_draws_full_ring_on_closure(self):
         g = self.game(*['anchor']*4)
-        c = self.table(g,[[6,6,6,8],[11],[6,9],[6,6,12]])
+        c = self.table(g,[[6,6,6,8],[6,6,12],[6,9],[11]])
         c.interactive = True
         g.action(0,'play',[c.hands[0][0]['id']])
-        g.action(3,'auto',[card['id'] for card in c.hands[3][:2]])
+        g.action(1,'auto',[card['id'] for card in c.hands[1][:2]])
         g.action(2,'auto',[c.hands[2][0]['id']])
         self.assertIn(0,c.priority['bots'])
         self.assertEqual(c.seat_plays[2]['kind'],'勾')
         g.action(0,'priority-decline')
         self.assertIsNone(c.last)
-        self.assertEqual([r['turns'] for r in c.resources],[4,3,3,4])
+        self.assertEqual([r['turns'] for r in c.resources],[4,4,3,3])
         self.conservation(g)
 
     def test_original_spade_a_only_and_all_aces_are_natural(self):
@@ -1146,11 +1147,11 @@ class ConveyorRules(unittest.TestCase):
                 before=len(c.log)
                 g.action(2,'auto',[c.hands[2][0]['id']])
                 self.assertEqual(c.seat_plays[2]['kind'],'死点')
-                self.assertEqual([c.hands[s][-1]['id'] for s in (2,3,1,0)],first_draws[:4])
+                self.assertEqual([c.hands[s][-1]['id'] for s in (2,1,3,0)],first_draws[:4])
                 self.assertEqual(c.log[before+1:],[
                     '玩家2获得1张牌。',
-                    '玩家3：不出（自动）。','玩家3获得1张牌。',
                     '玩家1：不出（自动）。','玩家1获得1张牌。',
+                    '玩家3：不出（自动）。','玩家3获得1张牌。',
                     '玩家0：不出（自动）。','玩家0获得1张牌。',
                     '玩家2获得自由牌权。',
                 ])
@@ -1162,7 +1163,7 @@ class ConveyorRules(unittest.TestCase):
                 self.conservation(g)
 
     def test_dead_dot_waits_for_its_draw_choice_before_other_draws(self):
-        g=self.game('anchor','extra','extra','anchor')
+        g=self.game('anchor','anchor','extra','extra')
         c=self.table(g,[[15,15,8],[10,11],[15,9],[11,12]])
         g.action(0,'play',[card['id'] for card in c.hands[0][:2]])
         before=len(c.pile)
@@ -1170,10 +1171,10 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual((c.pending[0]['seat'],c.pending[0]['kind']),(2,'deal'))
         self.assertEqual(len(c.pile),before)
         g.action(2,'choice',value=2)
-        self.assertEqual((c.pending[0]['seat'],c.pending[0]['kind']),(1,'deal'))
+        self.assertEqual((c.pending[0]['seat'],c.pending[0]['kind']),(3,'deal'))
         self.assertEqual(len(c.pile),before-3)
         self.assertNotIn('玩家2获得自由牌权。',c.log)
-        g.action(1,'choice',value=1)
+        g.action(3,'choice',value=1)
         self.assertEqual(len(c.pile),before-5)
         self.assertEqual(c.log[-1],'玩家2获得自由牌权。')
         self.conservation(g)
@@ -1261,52 +1262,52 @@ class ConveyorRules(unittest.TestCase):
         self.assertFalse(any(q['kind']=='split' for q in c.pending))
 
     def test_special_interrupt_deals_to_skipped_actor(self):
-        g=self.game('balance','anchor','money','stars');c=self.table(g,[[7,8],[9,10],[7,11],[7,7,12]])
-        g.action(0,'auto',[c.hands[0][0]['id']]);before=len(c.hands[3])
-        # Turn order is 0,3,2,1: actor 2 interrupts actor 3 with a cross.
+        g=self.game('balance','anchor','money','stars');c=self.table(g,[[7,8],[9,10],[7,11],[11,12]])
+        g.action(0,'auto',[c.hands[0][0]['id']]);before=len(c.hands[1])
+        # Actor 2 interrupts actor 1 with a cross.
         c.hands[2][1]['rank']=7
         turns=c.resources[2]['turns']
         g.action(2,'auto',[x['id'] for x in c.hands[2] if x['rank']==7])
-        self.assertEqual(len(c.hands[3]),before+1)
+        self.assertEqual(len(c.hands[1]),before+1)
         self.assertEqual(c.resources[2]['turns'],turns+1)
 
     def test_priority_cannot_rewind_a_newer_play(self):
         g=self.game('balance','anchor','money','stars')
-        c=self.table(g,[[5,8],[5,5,9],[7],[6,10]])
+        c=self.table(g,[[5,8],[6,10],[7],[5,5,9]])
         for player in g.players: player['bot']=False
         c.interactive=True
         g.action(0,'play',[c.hands[0][0]['id']])
-        g.action(3,'play',[c.hands[3][0]['id']])
+        g.action(1,'play',[c.hands[1][0]['id']])
         with self.assertRaises(RuleError):
-            g.action(1,'auto',[card['id'] for card in c.hands[1][:2]])
-        view=json.loads(json.dumps(g.view(1)))
+            g.action(3,'auto',[card['id'] for card in c.hands[3][:2]])
+        view=json.loads(json.dumps(g.view(3)))
         self.assertIsNone(view['response'])
         self.assertNotIn('negotiation',view)
-        self.assertEqual(view['lastSeat'],3)
+        self.assertEqual(view['lastSeat'],1)
 
     def test_three_group_airplane_hint_with_effective_ranks(self):
         g=self.game('leap','balance','anchor','money')
-        c=self.table(g,[[6]*3+[7]*3+[8]*3+[10,11,15,12],[9],[10],[5]*3+[6]*3+[7]*3+[10,11,12,13]])
-        c.turn=3;g.action(3,'play',[card['id'] for card in c.hands[3][:-1]])
-        for seat in (2,1): g.action(seat,'pass')
+        c=self.table(g,[[6]*3+[7]*3+[8]*3+[10,11,15,12],[5]*3+[6]*3+[7]*3+[10,11,12,13],[10],[9]])
+        c.turn=1;g.action(1,'play',[card['id'] for card in c.hands[1][:-1]])
+        for seat in (2,3): g.action(seat,'pass')
         self.assertEqual(c.turn,0)
         move=next(m for m in g.candidates(0) if m['label']=='飞机带单' and m['n']==12)
         g.action(0,'auto',move['ids'])
         self.assertEqual(c.last['value'],10)
 
     def test_newly_drawn_card_can_dot_on_own_turn_after_priority_window(self):
-        g=self.game('balance','anchor','money','stars');c=self.table(g,[[3,3,8],[9],[10],[11]])
+        g=self.game('balance','stars','money','anchor');c=self.table(g,[[3,3,8],[9],[10],[11]])
         g.action(0,'play',[card['id'] for card in c.hands[0][:2]])
-        self.assertFalse(any(move['action']=='dot' for move in g.candidates(1)))
+        self.assertFalse(any(move['action']=='dot' for move in g.candidates(3)))
         c.pile[0]['rank']=3
-        drawn=c.gain(1,1)[0]
-        g.action(3,'pass');g.action(2,'pass')
-        self.assertEqual(c.turn,1)
+        drawn=c.gain(3,1)[0]
+        g.action(1,'pass');g.action(2,'pass')
+        self.assertEqual(c.turn,3)
         self.assertIsNone(c.priority)
-        self.assertTrue(any(move['action']=='dot' for move in g.candidates(1)))
-        g.action(1,'auto',[drawn['id']])
-        self.assertEqual(c.seat_plays[1]['kind'],'死点')
-        self.assertEqual(c.turn,1)
+        self.assertTrue(any(move['action']=='dot' for move in g.candidates(3)))
+        g.action(3,'auto',[drawn['id']])
+        self.assertEqual(c.seat_plays[3]['kind'],'死点')
+        self.assertEqual(c.turn,3)
 
     def test_empty_pile_early_empty_turn_advances_without_stalling(self):
         g=self.game();c=self.table(g,[[],[7,8],[9,10],[11,12]])
@@ -1314,7 +1315,7 @@ class ConveyorRules(unittest.TestCase):
         c.enter_turn()
         self.assertEqual(c.resources[0]['turns'],1)
         self.assertNotIn(0,c.finished)
-        self.assertEqual(c.turn,3)
+        self.assertEqual(c.turn,1)
         c.turn=0;c.start_turn=None;c.enter_turn()
         self.assertEqual(c.resources[0]['turns'],2)
         c.turn=0;c.start_turn=None;c.enter_turn()

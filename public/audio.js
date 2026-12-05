@@ -109,7 +109,7 @@ const gameAudio = (() => {
       if(g.phase==='over'&&previous.phase!=='over'&&!room.spectator)effect(g.winner.includes(room.seat)?'win':'lose');
     }
     // Once the match reaches the endgame, keep tension music until settlement.
-    const tense=!fresh&&previous.tense||(g.conveyor?g.conveyor.actors.some(a=>a.initialCount>0&&a.count<=a.initialCount*.3):g.counts.some((n,s)=>initialCounts[s]>0&&n<=initialCounts[s]*.3));
+    const tense=!fresh&&previous.tense||(g.tension??(g.conveyor?g.conveyor.actors.some(a=>a.initialCount>0&&a.count<=a.initialCount*.3):g.counts.some((n,s)=>n!=null&&initialCounts[s]>0&&n<=initialCounts[s]*.3)));
     setMusic(g.phase==='over'?'menu':room.mode==='conveyor'?'conveyor':tense?'tension':'table',fresh);
     previous={match,phase:g.phase,tense,plays:(g.seatPlays||[]).map(p=>JSON.stringify(p))};
     processAnnouncement(room);

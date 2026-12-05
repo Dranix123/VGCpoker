@@ -24,8 +24,8 @@ class Playtest(unittest.TestCase):
         game.hands[0] = cards([4, 5, 6, 7, 8, 9], prefix='leader')
         for _ in range(4):
             game.action(0, 'play', [game.hands[0][0]['id']])
-            game.action(2, 'pass')
             game.action(1, 'pass')
+            game.action(2, 'pass')
         context = model_context(game, game, 0, [])
         rounds = context['recentRounds']
         self.assertEqual(len(rounds), 3)
@@ -64,7 +64,7 @@ class Playtest(unittest.TestCase):
                 context = model_context(game, core, 0, moves)
                 self.assertEqual(context['teammates'], teammates)
                 self.assertTrue(context['decision']['freeLead'])
-                self.assertEqual(context['turnOrder'][1], len(core.players)-1)
+                self.assertEqual(context['turnOrder'], list(range(len(core.players))))
                 self.assertEqual(context['hand'], core.visible_hand(0))
                 self.assertTrue(context['tactics'])
                 pair = next(m for m in context['moves'] if m['label'] == '对子')
@@ -126,8 +126,8 @@ class Playtest(unittest.TestCase):
         memory['plan'] = '留住顺子'
         for i in range(5):
             game.action(0, 'play', ['own'+str(i)])
-            game.action(2, 'pass')
             game.action(1, 'pass')
+            game.action(2, 'pass')
         packet, updated = decision_packet(game, game, 0, [], memory, ())
         self.assertEqual(packet['plan'], '留住顺子')
         self.assertEqual(packet['updates'][-1]['hand'], {'own'+str(i): None for i in range(5)})
@@ -209,7 +209,7 @@ class Playtest(unittest.TestCase):
                 self.assertEqual(move['ids'],bot['ids'])
                 self.assertFalse(report['attempts'])
                 g.action(0,**move)
-                for s in (2,1):
+                for s in (1,2):
                     g.action(s,**g.bot_action(s))
                 g.action(0,**g.bot_action(0))
                 self.assertEqual(g.winner,[0])

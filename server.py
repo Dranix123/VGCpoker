@@ -178,15 +178,20 @@ def update_opening_clock(room):
         return update_opening_clock(room)
     return clock
 
-def update_priority_clock(room, expire=True):
-    g = room.get('game')
-    if not g or g.phase != 'play' or room.get('single') or not g.priority or not g.priority['pending']:
-        room.pop('priorityClock', None); return
+def priority_responder(g):
+    if not g or g.phase != 'play' or not g.priority or not g.priority['pending']: return None
     core = g.core if g.mode == 'conveyor' else g
     actor = core.priority['pending'][0]
-    if actor == core.turn:
+    return (core.owners[actor] if g.mode == 'conveyor' else actor, actor)
+
+def update_priority_clock(room, expire=True):
+    g = room.get('game')
+    responder = priority_responder(g)
+    if not responder or room.get('single'):
         room.pop('priorityClock', None); return
-    seat = core.owners[actor] if g.mode == 'conveyor' else actor
+    seat, actor = responder
+    if actor == (g.core.turn if g.mode == 'conveyor' else g.turn):
+        room.pop('priorityClock', None); return
     key = (room.get('matchId'), g.play_number, actor)
     clock = room.get('priorityClock')
     now = time.time()
@@ -211,10 +216,13 @@ def perform_game_action(room, seat, move):
     pressure = g.mode == 'conveyor' and move.get('action') == 'skill' and g.core.skills[g.actor(seat, move.get('actor'))] == 'pressure'
     choice = g.mode == 'conveyor' and move.get('action') == 'choice' and g.core.pending and g.core.owners[g.core.pending[0]['seat']] == seat
     urgent = g.mode == 'conveyor' and move.get('action') == 'urgent'
-    if clock and not pressure and not choice and not urgent and g.priority and clock['key'][1] == g.play_number:
-        if clock['seat'] != seat or g.mode == 'conveyor' and g.actor(seat, move.get('actor')) != clock['actor']:
-            raise RuleError('等待优先管牌倒计时结束。')
-        if move['action'] == 'pass': move = {**move, 'action': 'priority-decline'}
+    responder = priority_responder(g)
+    if responder and not pressure and not choice and not urgent:
+        actor = g.actor(seat, move.get('actor')) if g.mode == 'conveyor' else seat
+        if (seat, actor) != responder:
+            raise RuleError('等待优先管牌处理完成。')
+        if clock and clock['key'][1:] == (g.play_number, actor) and move['action'] == 'pass':
+            move = {**move, 'action': 'priority-decline'}
     drafting = opening_keep(g, move['action'])
     if not drafting and audio_waiting(room): raise RuleError('等待本次行动播报完成。')
     if move['action'] == 'reaction-decline':
@@ -313,17 +321,23 @@ def room_view(room, uid):
         update_priority_clock(room, expire=False)
         clock = room.get('priorityClock')
         owns_clock = bool(clock and clock['seat'] == seat)
-        game = g.view(seat, priority_actor=clock['actor'] if owns_clock else None) if g.mode == 'conveyor' else g.view(seat)
+        responder = priority_responder(g)
+        owns_response = bool(responder and responder[0] == seat)
+        game = g.view(seat, priority_actor=responder[1] if owns_response else None) if g.mode == 'conveyor' else g.view(seat)
         core = g.core if g.mode == 'conveyor' else g
         shown = room.get('shownSeats', ()) if room.get('shownMatch') == room.get('matchId') else ()
         watching = finished_watch or (spectator and room['options'].get('allowSpectators') and not room.get('single'))
         game['publicHands'] = core.public_hands(None if watching else shown)
+        if g.mode != 'conveyor' and not watching and g.phase != 'over':
+            game['tension'] = any(0 < initial and len(hand) * 10 <= initial * 3 for hand, initial in zip(core.hands, core.initial_counts))
+            visible = {seat, *shown, *core.reported}
+            game['counts'] = [count if owner in visible else None for owner, count in enumerate(game['counts'])]
         if opening:
             expires = opening['expires']
             game['openingClock'] = {'round':opening['key'][2], 'waiting':expires is None,
                                     'remaining':10 if expires is None else max(0, math.ceil(expires - time.monotonic()))}
         game['priorityWaiting'] = bool(clock or g.priority_paused())
-        if clock and not owns_clock: game['response'] = None
+        if responder and not owns_response: game['response'] = None
         game['priority'] = {'moves':game['response']['moves']} if game['response'] else None
         if game['phase'] == 'setup':
             game['confirmationSeats'] = sorted({core.owners[s] if g.mode == 'conveyor' else s for s in core.confirmation_seats()})
@@ -445,9 +459,10 @@ def bot_loop():
                 selecting = g.mode == 'conveyor' and g.phase == 'draft' and not g.core.pending
                 if not opening_key and room['code'] in BOT_BUSY or not selecting and audio_waiting(room): continue
                 clock = room.get('priorityClock') if not (g.mode == 'conveyor' and g.core.pending) else None
+                responder = priority_responder(g) if not (g.mode == 'conveyor' and g.core.pending) else None
                 if clock and not room['players'][clock['seat']].get('autoplay'): continue
                 if g.priority_paused(): continue
-                if not clock and g.forced_pass():
+                if not responder and g.forced_pass():
                     perform_game_action(room, g.turn, {'action': 'pass'})
                     room['revision'] += 1
                     continue
@@ -457,7 +472,7 @@ def bot_loop():
                         actor['model'] = bool(config and room['players'][actor['owner']].get('model'))
                 for seat in bot_turn_order(g):
                     p = room['players'][seat]
-                    if clock and clock['seat'] != seat: continue
+                    if responder and responder[0] != seat: continue
                     if not (p.get('bot') or p.get('autoplay')): continue
                     job = (room['code'], opening_key, seat) if opening_key else room['code']
                     if job in BOT_BUSY: continue
@@ -881,7 +896,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/hint':
                 if not room['game'] or room['game'].phase != 'play': raise RuleError('请先开始出牌。')
                 g = room['game']
-                waiting = room['mode'] == 'conveyor' and bool(g.core.pending) or g.priority and g.solo() and seat not in g.priority['pending']
+                responder = priority_responder(g)
+                waiting = (room['mode'] == 'conveyor' and bool(g.core.pending)
+                           or responder and responder[0] != seat
+                           or g.priority and g.solo() and seat not in g.priority['pending'])
                 moves = [] if waiting else g.candidates(seat)
                 reason = '等待优先管牌处理完成。' if waiting else '还没轮到你出牌。' if seat != g.turn and not moves else '当前没有能管住上一手的牌。' if not moves else ''
                 return self.respond({'moves': moves[:80], 'reason': reason})

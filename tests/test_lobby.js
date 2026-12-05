@@ -38,6 +38,23 @@ test('conveyor settlement sends the room to preparation before the next game',()
   assert.match(guest,/等待房主返回准备室/);
   assert.doesNotMatch(guest,/data-action="prepare-next"|data-action="start"/);
 });
+test('trio shows a personal grade at every seat and in settlement',()=>{
+  const r={seat:0,capacity:3,players:[{id:1,name:'甲'},{id:2,name:'乙'},{id:3,name:'丙'}],rated:true};
+  const g={mode:'trio',phase:'play',turn:0,finished:[],urgentLast:[],counts:[1,null,2],hand:[],scores:[2,1,11],log:[]};
+  const context={state:{user:{id:1}},esc:String,ranks:{4:'4',5:'5',14:'A'},suits:{},selected:new Set(),roomHeading:()=>'',card:()=>'',r,g};
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('function table('),source.indexOf('function showAuth(')),context);
+  const live=vm.runInContext('table(r,g)',context);
+  assert.match(live,/<div class="seat left [^"]*">.*?等级 4/);
+  assert.match(live,/<div class="seat right [^"]*">.*?等级 A/);
+  assert.match(live,/data-own-seat="0">.*?等级 5/);
+  assert.doesNotMatch(live,/null 张/);
+  assert.match(live,/data-own-seat="0">.*?1 张牌/);
+  assert.match(live,/<div class="seat right [^"]*">.*?2 张牌/);
+  Object.assign(g,{phase:'over',winner:[0],remainingHands:[[],[],[]]});
+  const result=vm.runInContext('table(r,g)',context);
+  for(const grade of ['5','4','A'])assert.ok(result.includes('等级 '+grade+' · 剩余'));
+});
 test('tribute is an unchecked option only for supported modes in either flow',()=>{
   for(const screen of ['single','create'])for(const mode of ['basic','standard','trio','landlord']){
     let html='';const context={screen,mode,state:{preferences:{}},names:{},esc:x=>x,showModal:(kind,content)=>{html=content;}};

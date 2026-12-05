@@ -124,7 +124,7 @@ def next_action(game, core):
     if core.phase == 'setup':
         start = core.first or 0
         owners = getattr(core, 'owners', list(range(len(core.players))))
-        seats = [owners[i] for i in sorted(core.confirmation_seats(), key=lambda i: (start - i) % len(owners))
+        seats = [owners[i] for i in sorted(core.confirmation_seats(), key=lambda i: (i - start) % len(owners))
                  if i not in core.rps]
     else:
         seats = bot_turn_order(game)

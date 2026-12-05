@@ -241,8 +241,7 @@ class Game:
         self.bottom = self.cards[-3:] if mode == 'landlord' else []
         dealing = self.cards[:-3] if self.bottom else self.cards
         offset = self.first or 0
-        direction = -1 if mode in ('basic', 'standard') and self.first is not None else 1
-        for i, c in enumerate(dealing): self.hands[(offset + direction * i) % len(players)].append(c)
+        for i, c in enumerate(dealing): self.hands[(offset + i) % len(players)].append(c)
         self.initial_counts = [len(hand) for hand in self.hands]
         self.turn = offset
         self.last, self.last_seat = None, None
@@ -344,7 +343,7 @@ class Game:
 
     def next_seat(self, seat):
         for i in range(1, len(self.players) + 1):
-            nxt = (seat - i) % len(self.players)
+            nxt = (seat + i) % len(self.players)
             if nxt not in self.finished: return nxt
         return seat
 
@@ -388,7 +387,7 @@ class Game:
     def open_priority(self):
         self.priority = None
         if not self.interactive or self.mode == 'landlord' or self.phase != 'play' or not self.last: return
-        seats = [(self.last_seat - i) % len(self.players) for i in range(1, len(self.players))]
+        seats = [(self.last_seat + i) % len(self.players) for i in range(1, len(self.players))]
         eligible = [s for s in seats if s not in self.finished and self.priority_moves(s)]
         if eligible:
             self.priority = {'pending': [s for s in eligible if not self.players[s].get('bot')], 'bots': [s for s in eligible if self.players[s].get('bot')]}
@@ -627,6 +626,9 @@ class Game:
         if special:
             if self.mode == 'landlord' or not old: raise RuleError('当前不能使用此特殊出法。')
             if self.mode == 'basic' and action not in ('cross', 'hook'): raise RuleError('基础版仅支持叉、勾。')
+            if (any(c['rank'] in (16, 17) or c.get('printedRank') in (16, 17) for c in cards + old.get('cards', []))
+                    or any(r in (16, 17) for r in old['ranks'])):
+                raise RuleError('王不能参与特殊管牌。')
             rank = old['ranks'][0]
             # Spade A may stand in for a rank in multi-card responses, never when played alone.
             matched = next((c for c in combos if len(set(c['ranks'])) == 1 and c['ranks'][0] == rank), None)
@@ -641,7 +643,7 @@ class Game:
                 ok = old.get('baseKind', old['kind']) == '对子' and chain in ('play', 'hui') and len(cards) == 1 and matched
                 direct = rank in (15, self.main)
             elif action == 'press':
-                ok = chain == 'dot' and len(cards) == 1 and cards[0]['rank'] in (15, self.main, 16, 17)
+                ok = chain == 'dot' and len(cards) == 1 and cards[0]['rank'] in (15, self.main)
                 direct = True
             elif action == 'dead':
                 ok = old.get('baseKind', old['kind']) == '对子' and chain in ('play', 'hui') and len(cards) == 3 and matched
@@ -681,7 +683,9 @@ class Game:
     def finish(self, seat):
         if not self.hands[seat] and seat not in self.finished:
             self.finished.append(seat)
-            self.announce(self.players[seat]['name'] + '完成出牌，第%d名。' % len(self.finished))
+            place = len(self.finished) - len(self.urgent_last)
+            if self.mode == 'trio' and place <= 2: self.scores[seat] += 3 - place
+            self.announce(self.players[seat]['name'] + '完成出牌，第%d名。' % place)
         # A lone urgent card is an automatic last place and removed from active play.
         urgent_last = [s for s, hand in enumerate(self.hands) if s not in self.finished and len(hand) == 1 and hand[0]['rank'] == 18]
         self.urgent_last = getattr(self, 'urgent_last', [])
@@ -699,7 +703,6 @@ class Game:
                 self.finished = order
                 if self.mode == 'trio':
                     self.winner = order[:1]
-                    self.scores[order[0]] += 1
                     self.next_main = RANKS[self.scores[order[0]] % len(RANKS)]
                 else:
                     # The first finisher's team wins; its partner determines how many are caught.

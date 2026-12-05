@@ -42,7 +42,7 @@ class ConveyorRound(Game):
         self.scores = [scores[owner % 2] for owner in range(4)] if len(scores) == 2 else scores[:]
         self.initial_scores = self.scores[:]
         self.skills = [p['skill'] for p in players]
-        self.turn_order = [s for owner in (0, 3, 2, 1) for s, p in enumerate(players) if p['owner'] == owner]
+        self.turn_order = list(range(len(players)))
         self.pile = deck('standard', options.get('dlc', False))
         self.all_cards = {c['id']: c for c in self.pile}
         self.discard = []
@@ -993,7 +993,7 @@ class ConveyorRound(Game):
             ring = [s for s in self.turn_order if s in self.active() and not self.skill(s, 'anchor')]
             before = {s: self.hands[s][:] for s in ring}
             fixed_hands = {s: [c for c in before[s] if self.effective_rank(s, c['rank']) == 18] for s in ring}
-            step = 1 if direction == 'counterclockwise' else -1
+            step = 1 if direction == 'clockwise' else -1
             for i, source in enumerate(ring):
                 destination = ring[(i + step) % len(ring)]
                 fixed = fixed_hands[destination]
