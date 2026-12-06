@@ -171,12 +171,15 @@ function render() {
   }
   if(r?.mode==='conveyor')conveyorAfterRender();
   if(r?.audioWaiting){
-    const actions=new Set(['start','prepare-next','play','pass','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return','gift-player']);
+    const actions=new Set(['start','prepare-next','play','pass','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return']);
     $$('[data-action]').filter(b=>actions.has(b.dataset.action)).forEach(b=>b.disabled=true);
   }
   if(r?.players[r.seat]?.autoplay){
-    const actions=new Set(['play','pass','hint','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return','gift-player']);
+    const actions=new Set(['play','pass','hint','bid','reveal','confirm','promote','rps','tribute-pick','tribute-return']);
     $$('[data-action]').filter(b=>actions.has(b.dataset.action)).forEach(b=>b.disabled=true);
+  }
+  if(modalKind==='gift')for(const b of $$('[data-action="gift-player"]')){
+    b.disabled=r?.matchId!==b.dataset.matchId||g?.phase!=='play'||r.spectator||r.audioWaiting||r.players[r.seat]?.autoplay||g.finished.includes(r.seat)||g.finished.includes(Number(b.dataset.seat));
   }
   if($('.hand-area')&&!r.spectator)selectionUpdate();
   if(tableFocus){
@@ -384,7 +387,7 @@ function actionDock(options=''){
         <button class="text-button" data-action="deselect">清空<span class="keyboard-shortcut"> · Esc</span></button>
         <button class="secondary" data-action="hint">提示</button>
         <button class="secondary" data-action="pass">不出</button>
-        <button class="primary" data-action="play">出牌<span class="keyboard-shortcut"> · Enter</span></button>
+        <button class="primary" data-action="play"><span data-play-label>出牌</span><span class="keyboard-shortcut"> · Enter</span></button>
       </div>
     </div>
   </div>`;
@@ -447,7 +450,7 @@ function showRules(){
 }
 function ruleText(type){
  $$('.switch-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.action==='rules-'+type));
- $('#rule-text').innerHTML=type==='classic'?`<h3>三人 · 一副牌</h3><p>每人 17 张，余下 3 张归地主。顺时针轮流叫 1–3 分，只能叫更高的分；叫 3 分立即成为地主。全部不叫时，本实现将最后叫分玩家设为 1 分地主。</p><h3>常见牌型</h3><p>单张、对子、三张、三带一、三带一对、顺子（至少 5 张，不含 2 和王）、连对（至少 3 对）、飞机及带单/带对、四带二、四带两对。飞机的翅膀不能包含机身点数；单翼允许同点。</p><p>相同牌型、相同张数比大小。四张同点炸弹压普通牌；一小王加一大王为最大王炸。点数 3 最小，2 大于 A，大王最大。</p><h3>胜负与积分</h3><p>地主先出完则地主胜，任一农民先出完则两位农民胜。全真人牌桌胜方每人 +24，负方每人 −24，最低 0；有 AI 不结算积分。</p>`:`<h3>标准版与变体</h3><p>标准版四人 110 张：两副牌和两张急牌。对座组队，主牌初始为 3，点数大于 2、小于小王。主牌可按原点数组成顺子、连对和飞机；2 和王不参与连续牌型。</p><p>三人 86 张：去掉两副牌的黑桃 3–K、两张小王和一张急牌，加入一张大王；每人独立争先。基础版四人 54 张：一副牌，三张起炸，顺子至少三张、连对至少两对，不允许任何带牌组合，仅额外支持勾、叉、4A4，同样亮黑桃 3 定先手，不使用升变。</p><p>Fieldlark DLC 额外加入黑桃 A ×5、Delta A ×2、Delta 2–K 各2张、大小王各1张、急牌×7，共额外40张。可在创建标准房间时选择。</p><h3>开局</h3><p>可展示至少六张原生同点牌进行升变，多人升变取自然点数最大的牌为主。全桌共用 10 秒亮牌和升变，倒计时结束自动继续。多人亮黑桃 3 时用猜拳决定先手，每轮共用 10 秒，可同时出拳。无人亮牌时随机选先手。下一局由上一局最先出完者先发牌、先出牌。正常出牌按顺时针轮转。</p><h3>带牌</h3><p>标准版与三人版：N 张同点牌可带 1 至 N−2 个单位（N 至少为 3）。单位按单牌或对子计数；单牌附件按实际张数计算，允许混合单牌、对子及更多同点牌。例如五带三可带一单加一对，六带四可带两单加一对或一单加三张同点牌；全部对子也可按张数跟单牌附件。附件不能与主组同点。连续两组及以上同样张数的主体也可组成飞机：每组四张可带一或两个单位，每组五张可带一至三个单位，以此类推；各组带牌单位数及类型一致。相同主组张数、附件单位数与单位类型才可比大小。基础版不允许带牌。</p><h3>特殊出牌</h3><p>大小王不能参与特殊管牌。</p><table><tr><th>出法</th><th>条件与效果</th></tr><tr><td>叉</td><td>两张同点，管同点单张；叉后只能勾，无人勾则叉牌者继续出牌。</td></tr><tr><td>勾</td><td>一张同点，管叉出的两张牌；勾后可用同点对子再叉，再用同点单牌勾；无人再叉则勾牌者自由出牌。</td></tr><tr><td>点</td><td>一张同点，管非勾叉对子。</td></tr><tr><td>死点</td><td>用同点单张点对 2 或对主牌，取得自由牌权。传送带中，死点者先抽牌，其余玩家自动不出并抽牌，然后由死点者领出。</td></tr><tr><td>压</td><td>普通点之后按出牌顺序响应。轮到自己时，可用一张 2 或主牌压点，取得自由牌权。</td></tr><tr><td>死压</td><td>三张同点，管非勾叉对子，直接获牌权。进阶版可用四张同点截获死压牌权。</td></tr><tr><td>回</td><td>同花色单牌管小于 2 的非特殊单牌，每轮一次。进阶版要求相同牌型、张数，主体各点数组的花色构成逐组相同，带牌附件任意；不比较点数。2 和主牌不能作为双方主体。附件仍须符合带牌规则，且不能包含王。</td></tr><tr><td>黑桃 A</td><td>可以作为普通 A 单出；组合中可代替 3 到 2 的普通牌，不能代替王或急牌。可自动配牌或手动指定替代点数和花色。</td></tr><tr><td>急牌</td><td>选一张急牌和一张非急牌，在自己的出牌回合赠给任一仍在场玩家，公开显示赠送牌的花色与点数；急牌弃掉，不占出牌次数，可继续正常出牌或使用急牌。仅剩一张急牌自动末名。</td></tr></table><h3>炸弹与 4A4A4</h3><p>四炸 &lt; 双王 &lt; 五炸 &lt; 六炸 &lt; 三王 &lt; 七炸 &lt; 八炸 &lt; 四王 &lt; 九炸 &lt; 十炸 &lt; 基础 4A4A4 &lt; 更大 4A4A4。炸弹可以管普通牌；叉只能用勾管，勾可以再叉再勾。更多同点炸弹继续按张数排列。</p><p>标准 4A4A4 至少三张 4 和两张 A，4 的数量必须多于 A；等级只计算能配齐的组合：至少三张 4、两张 A，使用全部 A 和比 A 多一张的 4 计级；额外的 4 可以一起出，但不升级，例如 44444AA 与 444AA 同级。基础版最低两张 4 和一张 A。</p><h3>优先管牌</h3><p>叉、勾、点、死压可在优先窗口直接响应。联机限时五秒；窗口结束后，只能按当前桌面继续出牌。</p><h3>进贡</h3><p>创建房间时可勾选启用，默认关闭。启用后，下一局发牌后，被抓住的玩家交出最大普通牌（急牌不参与）。抓一人时首位出完者收贡；抓两人时胜方对家各选一张贡牌。收贡者分别还任意一张手牌给对应进贡者，完成后才能开局。</p><h3>胜负、主牌与爆牌</h3><p>其他在场玩家都不出时，牌权持有者可任意领出合法牌型。四人局已出完者的最后一手无人管牌时，牌权交给其仍在场的对家。四人局首位出完者所在队获胜，其对家出完后剩 1 人升 1 级、剩 2 人升 2 级、无人剩余不升级；败队不升级。两队各自从 3 升至 A，超过 A 停在 A；以 A 为主获胜后本轮结束，下一轮两队归零、主牌回 3 并重新亮黑桃 3。轮内后续对局不再亮黑桃 3，下一局使用胜队的主牌。三人各自累计等级，第一位出完者获胜并升两级，第二位出完者升一级。下一局使用第一名的主牌。</p><p>每人每局首次降至 10 张及以下时公布剩余张数，此后不再重复爆牌。“分”玩法停用。真人 4A4A4 胜方 +20、负方 −20，有 AI 不结算积分。多人对局返回大厅后由规则 AI 托管座位，对局继续；单人模式可随时结束本局。</p><h3>段位</h3><p>800 以下纸牌学徒，800–1099 墨线新秀，1100–1399 银笔高手，1400–1799 黑金大师，1800–2399 牌桌宗师，2400 起无冕传奇。</p>`;
+ $('#rule-text').innerHTML=type==='classic'?`<h3>三人 · 一副牌</h3><p>每人 17 张，余下 3 张归地主。顺时针轮流叫 1–3 分，只能叫更高的分；叫 3 分立即成为地主。全部不叫时，本实现将最后叫分玩家设为 1 分地主。</p><h3>常见牌型</h3><p>单张、对子、三张、三带一、三带一对、顺子（至少 5 张，不含 2 和王）、连对（至少 3 对）、飞机及带单/带对、四带二、四带两对。飞机的翅膀不能包含机身点数；单翼允许同点。</p><p>相同牌型、相同张数比大小。四张同点炸弹压普通牌；一小王加一大王为最大王炸。点数 3 最小，2 大于 A，大王最大。</p><h3>胜负与积分</h3><p>地主先出完则地主胜，任一农民先出完则两位农民胜。全真人牌桌胜方每人 +24，负方每人 −24，最低 0；有 AI 不结算积分。</p>`:`<h3>标准版与变体</h3><p>标准版四人 110 张：两副牌和两张急牌。对座组队，主牌初始为 3，点数大于 2、小于小王。主牌可按原点数组成顺子、连对和飞机；2 和王不参与连续牌型。</p><p>三人 86 张：去掉两副牌的黑桃 3–K、两张小王和一张急牌，加入一张大王；每人独立争先。基础版四人 54 张：一副牌，三张起炸，顺子至少三张、连对至少两对，不允许任何带牌组合，仅额外支持勾、叉、4A4，同样亮黑桃 3 定先手，不使用升变。</p><p>Fieldlark DLC 额外加入黑桃 A ×5、Delta A ×2、Delta 2–K 各2张、大小王各1张、急牌×7，共额外40张。可在创建标准房间时选择。</p><h3>开局</h3><p>可展示至少六张原生同点牌进行升变，多人升变取自然点数最大的牌为主。全桌共用 10 秒亮牌和升变，倒计时结束自动继续。多人亮黑桃 3 时用猜拳决定先手，每轮共用 10 秒，可同时出拳。无人亮牌时随机选先手。下一局由上一局最先出完者先发牌、先出牌。正常出牌按顺时针轮转。</p><h3>带牌</h3><p>标准版与三人版：N 张同点牌可带 1 至 N−2 个单位（N 至少为 3）。单位按单牌或对子计数；单牌附件按实际张数计算，允许混合单牌、对子及更多同点牌。例如五带三可带一单加一对，六带四可带两单加一对或一单加三张同点牌；全部对子也可按张数跟单牌附件。附件不能与主组同点。连续两组及以上同样张数的主体也可组成飞机：每组四张可带一或两个单位，每组五张可带一至三个单位，以此类推；各组带牌单位数及类型一致。相同主组张数、附件单位数与单位类型才可比大小。基础版不允许带牌。</p><h3>特殊出牌</h3><p>大小王不能参与特殊管牌。</p><table><tr><th>出法</th><th>条件与效果</th></tr><tr><td>叉</td><td>两张同点，管同点单张；叉后只能勾，无人勾则叉牌者继续出牌。</td></tr><tr><td>勾</td><td>一张同点，管叉出的两张牌；勾后可用同点对子再叉，再用同点单牌勾；无人再叉则勾牌者自由出牌。</td></tr><tr><td>点</td><td>一张同点，管非勾叉对子。</td></tr><tr><td>死点</td><td>用同点单张点对 2 或对主牌，取得自由牌权。传送带中，死点者先抽牌，其余玩家自动不出并抽牌，然后由死点者领出。</td></tr><tr><td>压</td><td>普通点之后按出牌顺序响应。轮到自己时，可用一张 2 或主牌压点，取得自由牌权。</td></tr><tr><td>死压</td><td>三张同点，管非勾叉对子，直接获牌权。进阶版可用四张同点截获死压牌权。</td></tr><tr><td>回</td><td>同花色单牌管小于 2 的非特殊单牌，每轮一次。进阶版要求相同牌型、张数，主体各点数组的花色构成逐组相同，带牌附件任意；不比较点数。2 和主牌不能作为双方主体。附件仍须符合带牌规则，且不能包含王。</td></tr><tr><td>黑桃 A</td><td>可以作为普通 A 单出；组合中可代替 3 到 2 的普通牌，不能代替王或急牌。可自动配牌或手动指定替代点数和花色。</td></tr><tr><td>急牌</td><td>选一张急牌和一张非急牌，在正式出牌阶段随时赠给任一仍在场的其他玩家，公开显示赠送牌的花色与点数；急牌弃掉，不占出牌次数，可继续正常出牌或使用急牌。仅剩一张急牌自动末名。</td></tr></table><h3>炸弹与 4A4A4</h3><p>四炸 &lt; 双王 &lt; 五炸 &lt; 六炸 &lt; 三王 &lt; 七炸 &lt; 八炸 &lt; 四王 &lt; 九炸 &lt; 十炸 &lt; 基础 4A4A4 &lt; 更大 4A4A4。炸弹可以管普通牌；叉只能用勾管，勾可以再叉再勾。更多同点炸弹继续按张数排列。</p><p>标准 4A4A4 至少三张 4 和两张 A，4 的数量必须多于 A；等级只计算能配齐的组合：至少三张 4、两张 A，使用全部 A 和比 A 多一张的 4 计级；额外的 4 可以一起出，但不升级，例如 44444AA 与 444AA 同级。基础版最低两张 4 和一张 A。</p><h3>优先管牌</h3><p>叉、勾、点、死压可在优先窗口直接响应。联机限时五秒；窗口结束后，只能按当前桌面继续出牌。</p><h3>进贡</h3><p>创建房间时可勾选启用，默认关闭。启用后，下一局发牌后，被抓住的玩家交出最大普通牌（急牌不参与）。抓一人时首位出完者收贡；抓两人时胜方对家各选一张贡牌。收贡者分别还任意一张手牌给对应进贡者，完成后才能开局。</p><h3>胜负、主牌与爆牌</h3><p>其他在场玩家都不出时，牌权持有者可任意领出合法牌型。四人局已出完者的最后一手无人管牌时，牌权交给其仍在场的对家。四人局首位出完者所在队获胜，其对家出完后剩 1 人升 1 级、剩 2 人升 2 级、无人剩余不升级；败队不升级。两队各自从 3 升至 A，超过 A 停在 A；以 A 为主获胜后本轮结束，下一轮两队归零、主牌回 3 并重新亮黑桃 3。轮内后续对局不再亮黑桃 3，下一局使用胜队的主牌。三人各自累计等级，第一位出完者获胜并升两级，第二位出完者升一级。下一局使用第一名的主牌。</p><p>每人每局首次降至 10 张及以下时公布剩余张数，此后不再重复爆牌。“分”玩法停用。真人 4A4A4 胜方 +20、负方 −20，有 AI 不结算积分。多人对局返回大厅后由规则 AI 托管座位，对局继续；单人模式可随时结束本局。</p><h3>段位</h3><p>800 以下纸牌学徒，800–1099 墨线新秀，1100–1399 银笔高手，1400–1799 黑金大师，1800–2399 牌桌宗师，2400 起无冕传奇。</p>`;
 }
 function $$(s){return [...document.querySelectorAll(s)];}
 async function gameAction(action,extra={}){
@@ -467,7 +470,7 @@ function wildcardPayload(){
   return Object.keys(map).length?map:undefined;
 }
 function urgentSelected(){
- return state.room.game.hand.some(c=>selected.has(c.id)&&(c.effective??c.rank)===18);
+ return !!state.room?.game?.hand?.some(c=>selected.has(c.id)&&(c.effective??c.rank)===18);
 }
 function selectedPlay(){
   const c=state.room.game.conveyor;
@@ -518,7 +521,7 @@ function updateActionFeedback(r,g,canAct,canUrgent){
       }catch{/* Older sessions and transient disconnects still allow ordinary submission. */}
     },100);
   }
-  const summary=canUrgent?'急牌 · 选择效果':selected.size?previewText||(urgentSelected()?'急牌 · 赠牌':selected.size+' 张已选'):'';
+  const summary=urgentSelected()?(g.conveyor?'急牌 · 选择效果':'急牌 · 赠牌'):selected.size?previewText||selected.size+' 张已选':'';
   if(output.textContent!==summary)output.textContent=summary;
 }
 function showWildcard(){
@@ -554,8 +557,13 @@ function selectionUpdate(){
    pass.textContent=declining?'放弃优先':'不出';
    pass.disabled=!!r.audioWaiting||r.players[r.seat].autoplay||!canAct||!g.response&&((!g.last||g.lastSeat===(g.conveyor?g.conveyor.actor:r.seat))&&!g.conveyor?.resources?.ban);
  }
- const canUrgent=g.conveyor&&!g.conveyor.waiting&&!g.conveyor.resources?.ban&&urgentSelected();
- const btn=$('[data-action="play"]');if(btn)btn.disabled=(!canUrgent&&(!canAct||g.conveyor?.directPending&&!g.response||!!g.conveyor?.resources?.ban||g.conveyor?.mustScavenge))||r.audioWaiting||r.players[r.seat].autoplay||!selected.size;
+ const urgent=urgentSelected();
+ const canUrgent=urgent&&(g.conveyor?!g.conveyor.waiting&&!g.conveyor.resources?.ban:['standard','trio'].includes(g.mode));
+ const btn=$('[data-action="play"]');
+ if(btn){
+   $('[data-play-label]').textContent=urgent?'急!':'出牌';
+   btn.disabled=(urgent?!canUrgent:!canAct||g.conveyor?.directPending&&!g.response||!!g.conveyor?.resources?.ban||g.conveyor?.mustScavenge)||r.audioWaiting||r.players[r.seat].autoplay||!selected.size;
+ }
  const hint=$('[data-action="hint"]');if(hint)hint.disabled=!!g.conveyor?.mustScavenge;
  const wildcardButton=$('[data-action="declare-wild"]');
  if(wildcardButton){
@@ -681,12 +689,18 @@ document.addEventListener('click',async e=>{
    const move=hintMoves[hintIndex++%hintMoves.length];if(state.room.mode==='conveyor')conveyorDouble=move.double||null;selected=new Set(move.ids);wildcardMap=move.wildcard||{};renderedKey='';render();break;
  }
  case 'gift-player':{
-   const args={ids:[...selected],target:Number(b.dataset.seat)};
-   const result=await gameAction('urgent',args);if(result){closeModal();wildcardMap={};renderedKey='';render();toast('赠牌完成，不占出牌次数，可以继续出牌。');}break;
+   const args={ids:JSON.parse(b.dataset.ids),target:Number(b.dataset.seat),matchId:b.dataset.matchId};
+   const result=await gameAction('urgent',args);if(result){closeModal();wildcardMap={};renderedKey='';render();toast('赠牌完成。');}break;
  }
  case 'play':{
    if(state.room.mode==='conveyor'){await conveyorPlay();break;}
-   if(urgentSelected()){if(state.room.game.turn!==state.room.seat){toast('请在自己的出牌回合使用急牌。');return;}showModal('gift',`<h2 class="modal-title">赠送给谁？</h2><p class="modal-desc">选中的急牌将弃掉，另一张牌交给你选择的玩家。赠牌不占出牌次数。</p><div class="gift-players">${state.room.players.map((p,s)=>s!==state.room.seat&&!state.room.game.finished.includes(s)?`<button class="secondary" data-action="gift-player" data-seat="${s}">${esc(p.name)}${state.room.game.counts[s]!=null?` <small>${state.room.game.counts[s]} 张手牌</small>`:''}</button>`:'').join('')}</div>`,'URGENT GIFT');break;}
+   if(urgentSelected()){
+     const r=state.room,cards=r.game.hand.filter(c=>selected.has(c.id));
+     if(cards.length!==2||cards.filter(c=>c.rank===18).length!==1){toast('请选择一张急牌和一张要赠送的牌。');break;}
+     const ids=esc(JSON.stringify(cards.map(c=>c.id)));
+     showModal('gift',`<h2 class="modal-title">赠送给谁？</h2><div class="gift-players">${r.players.map((p,s)=>s!==r.seat&&!r.game.finished.includes(s)?`<button class="secondary" data-action="gift-player" data-seat="${s}" data-match-id="${esc(r.matchId)}" data-ids="${ids}">${esc(p.name)}${r.game.counts[s]!=null?` <small>${r.game.counts[s]} 张手牌</small>`:''}</button>`:'').join('')}</div><p class="form-error" role="alert"></p>`);
+     break;
+   }
    await gameAction('auto',selectedPlay());break;
  }
  }

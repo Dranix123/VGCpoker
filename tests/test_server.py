@@ -601,6 +601,28 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual(play(3, '30', '31')[0], 200)
         self.assertEqual((game.last_seat, game.last['kind']), (3, '叉'))
 
+    def test_urgent_gift_can_insert_into_priority_in_the_same_match(self):
+        from test_engine import cards
+        code = self.new_room('standard', 4)
+        self.assertEqual(self.request(self.clients[0], 'start', {})[0], 200)
+        room = server.ROOMS[code]
+        game = room['game']
+        game.phase = 'play'; game.turn = 0
+        game.hands = [cards(hand, prefix=str(seat)) for seat, hand in enumerate(([6, 6, 8, 18], [6, 6, 9], [7, 10], [6, 11]))]
+        revision = room['revision']
+        for seat, ids in ((0, ['00']), (1, ['10', '11'])):
+            self.assertEqual(self.request(self.clients[seat], 'action', {'action': 'auto', 'ids': ids, 'revision': room['revision']})[0], 200)
+        self.assertEqual(room['priorityClock']['seat'], 3)
+        move = {'action': 'urgent', 'ids': ['01', '03'], 'target': 2, 'revision': revision}
+        self.assertEqual(self.request(self.clients[0], 'action', {**move, 'matchId': 'different-match'})[0], 400)
+        self.assertEqual(self.request(self.clients[0], 'action', {**move, 'matchId': room['matchId']})[0], 200)
+        self.assertEqual((game.turn, game.play_number, game.last['kind']), (2, 2, '叉'))
+        receiver = self.request(self.clients[2], 'state')[1]['room']['game']
+        self.assertIsNone(receiver['priorityClock'])
+        self.assertEqual(receiver['response']['moves'][0]['ids'], ['01'])
+        self.assertEqual(self.request(self.clients[2], 'action', {'action': 'auto', 'ids': ['01'], 'revision': room['revision']})[0], 200)
+        self.assertEqual(game.last['kind'], '勾')
+
     def test_suitmark_selected_suit_reaches_the_game_through_http(self):
         from conveyor import ConveyorGame
         code=self.new_room('basic',4);room=server.ROOMS[code]

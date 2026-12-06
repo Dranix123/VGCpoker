@@ -984,6 +984,31 @@ class Rules(unittest.TestCase):
         g=table();g.hands[0]=cards([18,6],prefix='a');g.action(0,'urgent',['a0','a1'],target=1)
         self.assertEqual(g.turn,1)
 
+    def test_off_turn_urgent_can_finish_without_taking_the_current_turn(self):
+        for mode in ('standard', 'trio'):
+            with self.subTest(mode=mode):
+                game = table(mode)
+                game.hands[2] = cards([18, 6], prefix='gift')
+                game.action(0, 'play', ['00'])
+                last = game.last
+                game.action(2, 'urgent', ['gift0', 'gift1'], target=1)
+                self.assertEqual(game.turn, 1)
+                self.assertIs(game.last, last)
+                self.assertEqual(game.play_number, 1)
+                self.assertIn(2, game.finished)
+                self.assertIn('gift1', [card['id'] for card in game.hands[1]])
+
+    def test_urgent_finish_closes_trick_when_others_have_passed(self):
+        game = table()
+        game.hands[3] = cards([18, 6], prefix='gift')
+        game.action(0, 'play', ['00'])
+        game.action(1, 'pass')
+        game.action(2, 'pass')
+        game.action(3, 'urgent', ['gift0', 'gift1'], target=1)
+        self.assertEqual(game.turn, 0)
+        self.assertIsNone(game.last)
+        game.action(0, 'play', ['01'])
+
     def test_each_seat_retains_only_latest_public_play(self):
         g=table();g.hands[0]=cards([6,10,11],prefix='a');g.hands[1]=cards([7,14],prefix='b');g.hands[2]=cards([8,13],prefix='c');g.hands[3]=cards([9,12],prefix='d')
         for s in range(4):g.action(s,'play',[chr(97+s)+'0'])

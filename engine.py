@@ -360,6 +360,15 @@ class Game:
             self.ai_current_round = []
         self.announce(self.players[seat]['name'] + '获得自由牌权。')
 
+    def finish_unanswered_play(self):
+        if not self.last: return False
+        active = set(range(len(self.players))) - set(self.finished) - {self.last_seat}
+        if not active <= self.passes: return False
+        self.turn = self.last_seat if self.last_seat not in self.finished else self.inherit_lead(self.last_seat)
+        self.last = None; self.passes = set(); self.hui_used = False; self.priority = None
+        self.announce_free_lead(self.turn)
+        return True
+
     def display_action(self, seat, play):
         self.seat_plays[seat] = play
         if self.phase == 'play':
@@ -458,7 +467,7 @@ class Game:
             self.action(seat, 'pass')
             if self.last is last: self.priority = window
             return
-        if self.priority_paused() and action not in ('priority-play', 'priority-decline'): raise RuleError('请先决定是否优先管牌。')
+        if self.priority_paused() and action not in ('priority-play', 'priority-decline', 'urgent'): raise RuleError('请先决定是否优先管牌。')
         if action == 'bid':
             if self.phase != 'bid' or self.turn != seat: raise RuleError('还没轮到你叫分。')
             value = int(args.get('value', 0))
@@ -518,16 +527,11 @@ class Game:
             self.passes.add(seat)
             self.display_action(seat, {'kind': '不出', 'cards': [], 'ranks': [], 'order': self.play_number, 'passed': True})
             self.announce(self.players[seat]['name'] + '：不出。')
-            active = set(range(len(self.players))) - set(self.finished) - {self.last_seat}
-            if active <= self.passes:
-                self.turn = self.last_seat if self.last_seat not in self.finished else self.inherit_lead(self.last_seat)
-                self.last = None; self.passes = set(); self.hui_used = False; self.priority = None
-                self.announce_free_lead(self.turn)
-            else: self.turn = self.next_seat(seat)
+            if not self.finish_unanswered_play(): self.turn = self.next_seat(seat)
             return
         cards = self.select(seat, ids or [])
         if action == 'urgent':
-            if self.mode in ('landlord', 'basic') or seat != self.turn: raise RuleError('仅轮到你时可使用急牌。')
+            if self.mode in ('landlord', 'basic'): raise RuleError('当前玩法没有赠牌急牌。')
             target = int(args.get('target', -1))
             if args.get('wildcard') is not None: raise RuleError('急牌赠牌按原牌点数处理。')
             if len(cards) != 2 or sum(c['rank'] == 18 for c in cards) != 1 or target == seat or target not in range(len(self.players)) or target in self.finished:
@@ -538,8 +542,10 @@ class Game:
             given_label = {'S': '黑桃', 'H': '红桃', 'C': '梅花', 'D': '方块', 'T': 'Delta'}.get(given['suit'], '') + LABELS[given['rank']]
             self.announce(self.players[seat]['name'] + '使用急牌向' + self.players[target]['name'] + '赠送【' + given_label + '】；不占出牌次数。')
             self.report(target); self.finish(seat)
-            if seat in self.finished and self.phase != 'over': self.turn = self.next_seat(seat)
-            # Urgent consumes cards, not the current lead or response opportunity.
+            if self.phase == 'play':
+                if self.turn in self.finished and not self.finish_unanswered_play():
+                    self.turn = self.next_seat(self.turn)
+                self.open_priority()
             return
         combo, direct = self.validate_play(seat, cards, action, args.get('wildcard'))
         if self.last and self.last.get('direct') and self.last_seat == seat and action == 'play': self.hui_used = False

@@ -215,7 +215,7 @@ def perform_game_action(room, seat, move):
     g = room['game']
     pressure = g.mode == 'conveyor' and move.get('action') == 'skill' and g.core.skills[g.actor(seat, move.get('actor'))] == 'pressure'
     choice = g.mode == 'conveyor' and move.get('action') == 'choice' and g.core.pending and g.core.owners[g.core.pending[0]['seat']] == seat
-    urgent = g.mode == 'conveyor' and move.get('action') == 'urgent'
+    urgent = move.get('action') == 'urgent'
     responder = priority_responder(g)
     if responder and not pressure and not choice and not urgent:
         actor = g.actor(seat, move.get('actor')) if g.mode == 'conveyor' else seat
@@ -912,6 +912,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise RuleError('本轮开局操作已结束。')
                 elif drafting and 'matchId' in b:
                     if b['matchId'] != room['matchId']: raise RuleError('对局已更新，请重新选牌。')
+                elif room['mode'] in ('standard', 'trio') and b.get('action') == 'urgent' and 'matchId' in b:
+                    if b['matchId'] != room['matchId']: raise RuleError('对局已更新，请重新选择赠牌。')
                 elif b.get('revision') != room['revision']:
                     raise RuleError('牌桌已变化，请按最新局面出牌。')
                 args = {k: v for k, v in b.items() if k in ('action', 'ids', 'value', 'rank', 'target', 'wildcard', 'special', 'actor', 'effect', 'direction', 'double', 'ranks', 'suits', 'suit')}
