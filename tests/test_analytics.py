@@ -15,6 +15,7 @@ from analytics import Analytics
 
 class UsageStatistics(unittest.TestCase):
     def setUp(self):
+        self.connections = []
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name)/'stats.sqlite3'
         self.now = datetime(2026,10,19,0,0,tzinfo=timezone.utc).timestamp()
@@ -24,9 +25,12 @@ class UsageStatistics(unittest.TestCase):
         self.stats = Analytics(self.connect);self.stats.initialize()
 
     def connect(self):
-        c=sqlite3.connect(self.path);c.row_factory=sqlite3.Row;return c
+        c=sqlite3.connect(self.path);c.row_factory=sqlite3.Row
+        self.connections.append(c)
+        return c
 
     def tearDown(self):
+        for connection in self.connections: connection.close()
         self.clock.stop();self.temp.cleanup()
 
     def room(self,id='one',humans=1,mode='standard',options=None):

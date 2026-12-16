@@ -324,27 +324,25 @@ class Playtest(unittest.TestCase):
         game.action(0, **selected)
         self.assertIn(reserve, [card['id'] for card in core.hands[0]])
 
-        card = core.hands[2].pop()
+        self.assertEqual(core.pending[0]['kind'],'again')
+        fallback=game.bot_action(0)
+        moves=alternatives(game,core,0,fallback)
+        self.assertTrue(any(move.get('ids')==[] for move in moves))
+        game.action(0,**select_model_move(game,0,0,moves,{'action':'choice','ids':[]}))
+        card=core.hands[2].pop()
         core.discard.append(card)
-        core.offer(2, 'reflux', '回收', cards=[card])
-        fallback = game.bot_action(2)
-        self.assertEqual(fallback['ids'], [card['id']])
-        moves = alternatives(game, core, 2, fallback)
-        self.assertTrue(any(move.get('ids') == [] for move in moves))
-        skip = select_model_move(game, 2, 2, moves, {'action': 'choice', 'ids': []})
-        game.action(2, **skip)
         core.resources[1]['money'] = 4
         core.offer(1, 'buy', '聚宝', cards=[card])
         moves = alternatives(game, core, 1, game.bot_action(1))
         buy = select_model_move(game, 1, 1, moves, {'action': 'choice', 'ids': [card['id']]})
         game.action(1, **buy)
         self.assertIn(card, core.hands[1])
-        self.assertEqual(core.resources[1]['money'], 0)
+        self.assertEqual(core.resources[1]['money'], 3)
 
     def test_model_can_keep_urgent_card_or_use_it_outside_its_turn(self):
         from test_conveyor import ConveyorRules
         fixture = ConveyorRules()
-        game = fixture.game('anchor','anchor','anchor','anchor')
+        game = fixture.game('anchor','balance','anchor','anchor')
         core = fixture.table(game,[[4,5,6],[18,9],[10,11],[12,13]])
         core.ai_model_reactions = True
         fallback = game.bot_action(1)
@@ -414,19 +412,19 @@ class Playtest(unittest.TestCase):
             _, frame = read(replay_path(output, 1), 4)
             view = frame['game']['conveyor']
             twins = [a for a in view['actors'] if a['owner'] == 0]
-            self.assertEqual([a['count'] for a in twins], [7, 7])
+            self.assertEqual([a['count'] for a in twins], [9, 9])
             hands = frame['game']['publicHands']
             self.assertEqual([(h['owner'], h['actor'], len(h['cards'])) for h in hands],
-                             [(0, 0, 7), (0, 1, 7), (1, 2, 6), (2, 3, 6), (3, 4, 6)])
+                             [(0, 0, 9), (0, 1, 9), (1, 2, 6), (2, 3, 6), (3, 4, 6)])
             self.assertTrue(all('effective' in c for h in hands for c in h['cards']))
             self.assertIsNone(view['choice'])
             self.assertEqual(view['boundHands'], [])
             self.assertFalse(any('hand' in a for a in view['actors']))
 
-    def test_configuration_validates_skills_and_infers_dlc(self):
+    def test_configuration_validates_skills_without_dlc(self):
         config = run_config({'driver': 'rules', 'skills': ['转换', 'twins', 'twins', None]}, False)
         self.assertEqual(config['skills'], ['balance', 'twins', 'twins', None])
-        self.assertEqual(config['options']['skillDlc'], [3])
+        self.assertNotIn('skillDlc',config['options'])
         for config in (
             {'driver': 'deepseek'},
             {'driver': 'rules', 'mode': 'landlord', 'skills': ['twins']},
