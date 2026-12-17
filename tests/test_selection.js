@@ -52,8 +52,8 @@ test('play and pass respect turn, priority window and free lead while preserving
   const selectedCard={dataset:{card:'card'},classList:{toggle(_,on){selectedCard.selected=on;}},setAttribute(){}};
   const ctx={state:{room:{mode:'basic',seat:0,game:g,players:[{}],audioWaiting:scenario==='narrating'}},selected:new Set(['card']),$:s=>s==='[data-action="play"]'?play:s==='[data-action="pass"]'?pass:s==='[data-play-label]'?label:null,$$:()=>[selectedCard],Node:{TEXT_NODE:3}};
   vm.createContext(ctx);vm.runInContext(fn+'selectionUpdate();',ctx);
-  assert.equal(!!play.disabled,['other-turn','other-clock','narrating'].includes(scenario),scenario);
-  assert.equal(!!pass.disabled,['other-turn','other-clock','free-lead','narrating'].includes(scenario),scenario);
+  assert.equal(!!play.disabled,['other-turn','other-clock'].includes(scenario),scenario);
+  assert.equal(!!pass.disabled,['other-turn','other-clock','free-lead'].includes(scenario),scenario);
   assert.equal(pass.value,['priority-response','own-clock'].includes(scenario)?'priority-decline':'pass',scenario);
   assert.equal(pass.textContent,pass.value==='priority-decline'?'放弃优先':'不出',scenario);
   assert.equal(selectedCard.selected,true);
@@ -73,9 +73,9 @@ test('selecting an urgent enables the gift button off turn and retains Conveyor 
   vm.createContext(ctx);vm.runInContext(fn,ctx);
   vm.runInContext('selectionUpdate()',ctx);
   assert.equal(label.textContent,'急!');assert.equal(play.disabled,false);
-  r.audioWaiting=true;vm.runInContext('selectionUpdate()',ctx);assert.equal(play.disabled,true);
+  r.audioWaiting=true;vm.runInContext('selectionUpdate()',ctx);assert.equal(play.disabled,false);
   r.audioWaiting=false;
-  if(g.conveyor){g.conveyor.resources.ban=1;vm.runInContext('selectionUpdate()',ctx);assert.equal(play.disabled,true);}
+  if(g.conveyor){g.conveyor.resources.ban=1;vm.runInContext('selectionUpdate()',ctx);assert.equal(play.disabled,false);}
   ctx.selected=new Set(['gift']);vm.runInContext('selectionUpdate()',ctx);
   assert.equal(label.textContent,'出牌');assert.equal(play.disabled,true);
  }
@@ -102,7 +102,7 @@ test('leaving cancels a narration-delayed confirmation before resubmission',asyn
 
 test('API advertises audio only after the current page can acknowledge narration',async()=>{
  const source=fs.readFileSync('public/app.js','utf8');
- const fn=source.slice(source.indexOf('async function api('),source.indexOf('function markResponse('));
+ const fn=source.slice(source.indexOf('const debugEnabled='),source.indexOf('function markResponse('));
  const sent=[],document={hidden:false};let unlocked=false;
  const ctx={document,gameAudio:{canAnnounce:()=>unlocked&&!document.hidden},fetch:async(path,options)=>{sent.push(options.headers['X-Poker-Audio']);return {ok:true,json:async()=>({ok:true})};},JSON,Error};
  vm.createContext(ctx);vm.runInContext(fn,ctx);

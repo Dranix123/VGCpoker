@@ -17,6 +17,29 @@ def table(mode='standard', options=None):
 
 
 class Rules(unittest.TestCase):
+    def test_alternate_dot_press(self):
+        for rank,press in itertools.product((13,14),(15,16,17,3)):
+            g=table(options={'_alternate':True})
+            g.main=3
+            g.hands[0]=cards([rank,rank,8],prefix='a')
+            g.hands[1]=cards([rank,8],prefix='b')
+            g.hands[2]=cards([press,8])
+            g.action(0,'auto',['a0','a1'])
+            g.action(1,'auto',['b0'])
+            self.assertEqual(g.last['special'],'dot')
+            g.action(2,'auto',['c0'])
+            self.assertEqual(g.last['special'],'press')
+
+    def test_table_history_ten_rounds(self):
+        g=table()
+        for i in range(12):
+            g.play_number=i+1
+            g.announce_free_lead(0)
+            for j in range(8):g.announce(f'round {i} entry {j}')
+        self.assertNotIn('round 1 entry 7',g.log)
+        self.assertIn('round 2 entry 0',g.log)
+        self.assertIn('round 11 entry 7',g.log)
+
     def test_alternate_pattern_is_limited_to_selected_game(self):
         g=table(options={'_alternate':True,'advancedHui':True})
         g.hands[0]=cards([6,6,6,8,8,9],prefix='a')
@@ -635,8 +658,7 @@ class Rules(unittest.TestCase):
         with self.assertRaises(RuleError): g.action(2,'auto',['c1','c2','c3'])
         with self.assertRaises(RuleError): g.action(2,'press',['c4'])
         g.action(2,'pass')
-        with self.assertRaisesRegex(RuleError,'王不能参与'): g.action(3,'press',['b0'])
-        g.action(3,'auto',['b1'])
+        g.action(3,'auto',['b0'])
         self.assertEqual(g.last['kind'],'压')
         self.assertEqual(g.turn,3)
 
@@ -1046,6 +1068,31 @@ class Rules(unittest.TestCase):
         self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[1,0]);self.assertEqual(g.next_main,4)
         g=table();g.finished=[0,3];g.hands[0]=[];g.hands[3]=[];g.hands[1]=cards([8],prefix='d');g.turn=1
         g.action(1,'play',['d0']);self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[0,0]);self.assertEqual(g.next_main,3)
+
+    def test_ace_requires_an_actual_promotion(self):
+        for mode in ('standard', 'basic', 'trio'):
+            for scores, order, complete in [
+                ([10, 4, 0], [0, 1], False), ([11, 4, 0], [0, 1], True),
+                ([4, 11, 0], [0, 1], mode == 'trio')]:
+                g = table(mode)
+                g.main = 14
+                g.scores = scores[:] if mode == 'trio' else scores[:2]
+                for seat in (order if mode == 'trio' else [0, 2]):
+                    g.hands[seat] = []
+                    g.finish(seat)
+                self.assertEqual(g.round_complete, complete)
+                if complete:
+                    self.assertEqual(g.scores, [0] * len(g.scores))
+                    self.assertEqual(g.next_main, 3)
+                elif scores[0] == 10:
+                    self.assertEqual(g.next_main, 14)
+            if mode != 'trio':
+                g = table(mode)
+                g.main, g.scores = 14, [11, 4]
+                for seat in [0, 1, 3]:
+                    g.hands[seat] = []
+                    g.finish(seat)
+                self.assertFalse(g.round_complete)
 
     def test_trio_grades_advance_as_players_finish(self):
         game = table('trio')

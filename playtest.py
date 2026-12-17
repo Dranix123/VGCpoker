@@ -56,7 +56,7 @@ def run_config(body, model_enabled):
             raise ValueError(f'{field} 必须为 {lower} 到 {upper} 之间的整数。')
         limits[field] = value
     supplied = body.get('options', {})
-    allowed = set(BOOLEAN_OPTIONS[mode]) | ({'skillDlc', 'disabledSkills'} if mode == 'conveyor' else set())
+    allowed = set(BOOLEAN_OPTIONS[mode])
     if not isinstance(supplied, dict) or set(supplied) - allowed:
         raise ValueError('options 中含有该玩法不支持的选项。')
     options = {name: supplied.get(name, name.startswith('advanced')) for name in BOOLEAN_OPTIONS[mode]}
@@ -70,13 +70,6 @@ def run_config(body, model_enabled):
         skills = [names.get(s, s) for s in skills]
         if any(s is not None and s not in SKILLS for s in skills):
             raise ValueError('技能不存在。请查看 GET /options。')
-        groups = supplied.get('skillDlc', sorted({SKILLS[s]['group'] for s in skills if s and SKILLS[s]['group']}))
-        disabled = supplied.get('disabledSkills', [])
-        if not isinstance(groups, list) or any(type(g) is not int or not 1 <= g <= 5 for g in groups):
-            raise ValueError('skillDlc 是由 1 到 5 的整数构成的数组。')
-        if not isinstance(disabled, list) or any(not isinstance(s, str) or s not in SKILLS for s in disabled):
-            raise ValueError('disabledSkills 必须是技能编号数组。')
-        options.update(skillDlc=sorted(set(groups)), disabledSkills=disabled)
         enabled = {s['id'] for s in available(options)}
         if not enabled or any(s is not None and s not in enabled for s in skills):
             raise ValueError('指定的技能未启用，或没有开放的技能。')
@@ -290,7 +283,7 @@ def play_batch(run, directory, config, model, save, cancelled=None):
 class PlaytestService:
     def __init__(self, output, model=None):
         self.output, self.model = output, model
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.active = None
         self.cancelled = None
 
@@ -307,7 +300,9 @@ class PlaytestService:
             def save(summary):
                 draft = directory / 'summary.tmp'
                 draft.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
-                draft.replace(directory / 'summary.json')
+                # Windows cannot replace a file while another thread is reading it.
+                with self.lock:
+                    draft.replace(directory / 'summary.json')
             save(dict(id=run, status='queued', config=config))
             def worker():
                 try:
@@ -329,12 +324,12 @@ class PlaytestService:
     def summary(self, run):
         if not re.fullmatch(r'[0-9a-f]{16}', run):
             return None
-        try:
-            data = json.loads((self.output / run / 'summary.json').read_text(encoding='utf-8'))
-        except FileNotFoundError:
-            return None
-        if data['status'] in ('queued', 'running'):
-            with self.lock:
+        with self.lock:
+            try:
+                data = json.loads((self.output / run / 'summary.json').read_text(encoding='utf-8'))
+            except FileNotFoundError:
+                return None
+            if data['status'] in ('queued', 'running'):
                 if self.active == run and self.cancelled.is_set():
                     data['status'] = 'cancelling'
                 elif self.active != run:

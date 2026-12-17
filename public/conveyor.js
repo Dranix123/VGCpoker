@@ -1,55 +1,153 @@
 'use strict';
 function resetConveyorSelection(){selected.clear();responseKey='';markResponse();}
+let nextFocus=null, savingFocus=false;
+async function focusHand(r,actor){
+ const g=r.game,c=g.conveyor;
+ if(c.actor===actor)return;
+ selected.clear();wildcardMap={};
+ if(c.ownHands?.[actor]){
+  g.hand=c.ownHands[actor];c.actor=actor;
+  c.resources=c.actors.find(a=>a.id===actor).resources;
+  c.choice=null;g.response=null;renderedKey='';render();
+ }
+ nextFocus={action:'focus',actor,matchId:r.matchId,revision:r.revision};
+ if(savingFocus)return;
+ savingFocus=true;
+ try{
+  while(nextFocus){
+   const request=nextFocus;nextFocus=null;
+   const result=await api('action',request);
+   if(!nextFocus&&state.room?.matchId===request.matchId&&result.room.revision>=state.room.revision){
+    state.room=result.room;markResponse();render();
+   }
+  }
+ }catch(error){toast(error.message);await sync();}
+ finally{savingFocus=false;}
+}
+function activeSplits(){
+ return [conveyorDouble].flat().filter(pair=>pair&&selected.has(pair.id));
+}
+function splitFor(id){return activeSplits().find(pair=>pair.id===id);}
 let conveyorChosen=[], conveyorChoiceKey='', conveyorDouble=null;
-const conveyorHandChoices=new Set(['split','discard','give','duel','stash','redemption','inspire']);
-const conveyorActiveSkills=new Set(['balance','gift','pressure','ascend','seven','judgment','trade','scavenge','bond']);
-const conveyorGroups={0:'标准',1:'突破',2:'重生',3:'多多益善',4:'智谋',5:'终极力量'};
+const conveyorHandChoices=new Set(['split','discard','give','duel','stash','redemption','inspire','swap','gift-card']);
+const conveyorActiveSkills=new Set(['balance','gift','pressure','ascend','seven','judgment','trade','scavenge','bond','show','coerce','encourage','redirect']);
+const skillOrigins={
+  "balance": "来自Fieldlark Tabletop™ 414传送带",
+  "anchor": "来自Fieldlark Tabletop™ 414传送带",
+  "leap": "来自Fieldlark Tabletop™ 414传送带",
+  "stars": "来自Fieldlark Tabletop™ 414传送带",
+  "reflux": "来自Fieldlark Tabletop™ 414传送带，在Season 1 Split 1重置",
+  "clean": "来自Fieldlark Tabletop™ 414传送带",
+  "money": "来自Fieldlark Tabletop™ 414传送带",
+  "gift": "来自DLC突破",
+  "stash": "来自DLC突破",
+  "scavenge": "来自DLC突破，在Season 1 Split 1重置",
+  "pressure": "来自DLC突破",
+  "suitmark": "来自DLC突破",
+  "double": "来自DLC突破",
+  "seven": "来自DLC重生",
+  "formless": "来自DLC重生，在Season 1 Split 1重置",
+  "blood": "来自DLC重生",
+  "ascend": "来自DLC重生",
+  "extra": "来自DLC重生",
+  "wild": "来自DLC多多益善",
+  "redirect": "来自DLC多多益善，在Season 1 Split 1重置",
+  "request": "来自DLC多多益善",
+  "gather": "来自DLC多多益善",
+  "twins": "来自DLC多多益善",
+  "pursuit": "来自DLC多多益善",
+  "debt": "来自DLC多多益善",
+  "judgment": "来自DLC智谋",
+  "trade": "来自DLC智谋",
+  "bond": "来自DLC智谋",
+  "duel": "来自DLC智谋",
+  "formation": "来自DLC智谋",
+  "coerce": "来自DLC智谋续篇，在Season 1 Split 1新加入",
+  "redemption": "来自DLC终极力量，在Season 0新加入",
+  "chase_force": "来自DLC终极力量，在Season 1 Split 1重置",
+  "equilibrium": "来自DLC终极力量，在Season 0新加入",
+  "shadow": "来自DLC终极力量，在Season 0新加入",
+  "imprison": "来自DLC终极力量，在Season 0新加入",
+  "encourage": "来自DLC终极力量，在Season 0新加入",
+  "show": "来自DLC Fieldlark Group五周年，在Season 1 Split 1新加入",
+  "blaze": "来自DLC Fieldlark Group五周年，在Season 1 Split 1新加入",
+  "party": "来自DLC Fieldlark Group五周年，在Season 1 Split 1新加入"
+};
+function skillDescription(skill){
+ const origin=skillOrigins[skill.id];
+ return (origin?'<em class="skill-origin">'+esc(origin)+'</em>':'')+esc(skill.text);
+}
 const conveyorSkill = id => (state.features?.conveyorSkills||state.room?.skills||[]).find(s=>s.id===id);
 function conveyorCreateOptions(){
- const skills=state.features?.conveyorSkills||[];
- return `<fieldset class="conveyor-options"><legend>传送带</legend><label class="checkbox"><input type="checkbox" name="firstOutEndsRound">首位走完即结算（仅第一名加 2 分）</label>${[1,2,3,4,5].map(n=>`<label class="checkbox"><input name="skillDlc" value="${n}" type="checkbox">DLC · ${conveyorGroups[n]}</label>`).join('')}<details><summary>禁用技能</summary><div class="skill-ban-list">${skills.map(s=>`<label class="checkbox" title="${esc(s.text)}"><input type="checkbox" name="disabledSkills" value="${s.id}">${s.name}<small>${conveyorGroups[s.group]} · ${s.deal} 选 ${s.keep}</small></label>`).join('')}</div></details></fieldset>`;
+ return '<label class="checkbox"><input type="checkbox" name="firstOutEndsRound">首位走完即结算（仅第一名加 2 分）</label><div class="rm-option"><label class="checkbox"><input type="checkbox" name="disableRmBan" aria-describedby="rm-note">不使用实验性RM禁用技能</label><small id="rm-note">默认启用，勾选后关闭。同房间每局结束后禁用本局所有人选用的技能。可选不足 6 个时，仅解禁最早一局的技能。</small></div>';
 }
-function conveyorFormOptions(form){return {firstOutEndsRound:form.elements.firstOutEndsRound.checked,skillDlc:[...form.querySelectorAll('[name="skillDlc"]:checked')].map(e=>Number(e.value)),disabledSkills:[...form.querySelectorAll('[name="disabledSkills"]:checked')].map(e=>e.value)};}
+function conveyorFormOptions(form){return {firstOutEndsRound:form.elements.firstOutEndsRound.checked,rmBan:!form.elements.disableRmBan.checked};}
 function conveyorBotSkills(r){
  if(r.host!==state.user?.id||!r.players.some(p=>p.bot))return '';
  return `<fieldset class="form conveyor-bot-skills"><legend>指定 AI 技能</legend>${r.players.map((p,i)=>p.bot?`<label>${esc(p.name)}<select data-cv-bot-skill="${i}"><option value="">随机选择</option>${r.skills.map(s=>`<option value="${esc(s.id)}" ${p.botSkill===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></label>`:'').join('')}</fieldset>`;
 }
-let skillBrowseRoom, skillBrowseGroup;
 function conveyorWaiting(r){
  const host=r.host===state.user?.id;
  if(r.spectator)return roomHeading(r)+`<div class="prep-room">${preparationSeats(r)}<p>等待选择技能</p></div>`;
  const mine=r.players[r.seat]?.skill, missing=r.players.filter(p=>!p.bot&&!p.skill);
  const ready=r.players.length===4&&!missing.length;
  const status=r.players.length<4?'还差 '+(4-r.players.length)+' 位玩家':missing.length?'等待 '+missing.map(p=>esc(p.name)).join('、')+' 选技能':host?'已准备好，可以开始':'已准备好，等待房主开始';
- const enabled=Object.entries(conveyorGroups).filter(([group])=>r.skills.some(s=>s.group===Number(group)));
- if(skillBrowseRoom!==r.code||!enabled.some(([group])=>group===skillBrowseGroup)){
-  skillBrowseRoom=r.code;
-  skillBrowseGroup=String(conveyorSkill(mine)?.group??enabled[0]?.[0]);
- }
  const botSkills=conveyorBotSkills(r);
- const nav=enabled.length>1?`<nav class="skill-switch" aria-label="技能组">${enabled.map(([group,name])=>`<button data-action="cv-browse-group" data-group="${group}" aria-pressed="${group===skillBrowseGroup}">${name}</button>`).join('')}</nav>`:'';
- const groups=enabled.map(([group,name])=>{
-  const skills=r.skills.filter(s=>s.group===Number(group));
-  return `<section class="skill-group" data-current="${group===skillBrowseGroup}"><h3>${name}</h3><div class="skill-grid">${skills.map(s=>{
+ const catalog=`<div class="skill-grid">${r.skills.map(s=>{
    const chosen=mine===s.id;
    return `<button class="skill-card ${chosen?'chosen':''}" data-action="cv-skill-info" data-skill="${s.id}" aria-pressed="${chosen}"><strong>${s.name}</strong><small>${s.deal} 选 ${s.keep} · ${conveyorActiveSkills.has(s.id)?'主动技能':'按时机生效'}</small><span>${chosen?'已选择 ✓':'查看说明 →'}</span></button>`;
-  }).join('')}</div></section>`;
- }).join('');
- return roomHeading(r)+`<div class="conveyor-lobby"><section>${preparationSeats(r)}<div class="skill-catalog">${nav}${groups}</div></section><aside class="side-panel skill-ready"><h3>${mine?'已选 · '+esc(conveyorSkill(mine)?.name):'选择你的技能'}</h3><p>${r.options?.firstOutEndsRound?'首位走完即结束本轮 · 仅第一名加 2 分':'各自为战 · 第一名升 2 级，第二名升 1 级'}</p><p class="ready-status" role="status">${status}</p><button class="primary full" data-action="start" ${!host||!ready?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button>${host?`<button class="secondary full" data-action="bot" ${r.players.length===4?'disabled':''}>邀请规则 AI</button><button class="secondary full" data-action="model-bot" ${r.players.length===4||!state.preferences?.configured?'disabled':''}>邀请模型 AI</button>`:''}${botSkills?`<details class="bot-skill-options" data-table-panel="bot-skills"><summary>指定 AI 技能</summary>${botSkills}</details>`:''}</aside></div>`;
+  }).join('')}</div>`;
+ return roomHeading(r)+`<div class="conveyor-lobby"><section>${preparationSeats(r)}<div class="skill-catalog"><p>传送带 V1.0 · 可选 ${r.skills.length} 项 ${r.options?.rmBan?" · RM 禁用："+((r.options.rmBanned||[]).map(id=>esc(conveyorSkill(id)?.name||id)).join("、")||"暂无"):""}</p>${catalog}</div></section><aside class="side-panel skill-ready"><h3>${mine?'已选 · '+esc(conveyorSkill(mine)?.name):'选择你的技能'}</h3><p>${r.options?.firstOutEndsRound?'首位走完即结束本轮 · 仅第一名加 2 分':'各自为战 · 第一名升 2 级，第二名升 1 级'}</p><p class="ready-status" role="status">${status}</p><button class="primary full" data-action="start" ${!host||!ready?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button>${host?`<button class="secondary full" data-action="bot" ${r.players.length===4?'disabled':''}>邀请规则 AI</button><button class="secondary full" data-action="model-bot" ${r.players.length===4||!state.preferences?.configured?'disabled':''}>邀请模型 AI</button>`:''}${botSkills?`<details class="bot-skill-options" data-table-panel="bot-skills"><summary>指定 AI 技能</summary>${botSkills}</details>`:''}</aside></div>`;
 }
-function conveyorResources(actor,label=''){
- const r=actor.resources,stats=[];
+// Use public status and hand counts so live games and saved replays show the same modifiers.
+function levelStatuses(actor,actors){
+ const r=actor.resources;
+ const immune=actor.skill==='anchor'||(actor.skill==='party'&&(r.party||r.ban));
+ const balance=actors.filter(a=>!a.finished&&a.id!==actor.id&&a.skill==='equilibrium'&&!a.resources.skillBan);
+ const penalty=Math.max(0,...balance.map(a=>actor.count-a.count));
+ const locked=!immune&&actor.skill!=='equilibrium'&&(penalty>=5||balance.some(a=>a.id===r.lockedBy&&a.count<actor.count));
+ const changes=[];
+ const add=(amount,duration)=>{if(amount)changes.push({amount,duration});};
+ add(r.bonus,'演出 · 本局持续');
+ add(r.flash,'演出 · 至下次出牌');
+ if(r.party&&r.partyMode==='rank')add(3,'派对 · 剩余 '+r.party+' 回合');
+ if(!r.skillBan&&!locked){
+  if(actor.skill==='leap')add(3,'跨级生效期间');
+  if(actor.skill==='ascend')add((r.boost||0)-1,'随强化印记变化');
+  if(actor.skill==='chase_force')add((r.chase||0)-1,'随急牌使用变化');
+  if(actor.skill==='blaze')add(r.joy,'失落满 4 枚清除');
+ }
+ if(!immune){
+  add(-penalty,'平衡 · 随手牌数差变化');
+  if(r.lower)add(-1,'烙印 · 剩余 '+r.lower+' 回合');
+ }
+ const level=n=>n>0?'手牌增加'+n+'级':n<0?'手牌减少'+(-n)+'级':'手牌级数不变';
+ const lines=changes.map(x=>level(x.amount)+' · '+x.duration);
+ if(changes.length>1)lines.unshift('合计：'+level(changes.reduce((n,x)=>n+x.amount,0)));
+ if(locked)lines.push('平衡禁用技能 · 手牌不多于对方时解除');
+ return lines;
+}
+function conveyorResources(actor,label='',actors=[]){
+ const r=actor.resources,stats=actor.finished?[]:levelStatuses(actor,actors);
+ const timed=(name,n)=>{if(n)stats.push(name+' · 剩余 '+n+' 回合');};
+ timed('禁手',r.ban);
+ timed('禁用技能',r.skillBan);
+ timed('免抽',r.shield);
+ timed('强制明牌',r.reveal);
+ if(r.party&&r.partyMode!=='rank')timed('派对 · '+({extra:'额外抽四张',bomb:'三张起炸',refresh:'换手牌'}[r.partyMode]||'狂欢'),r.party);
  if(actor.skill==='money')stats.push('金钱 '+r.money);
  if(actor.skill==='blood')stats.push('嗜血 '+r.blood);
  if(actor.skill==='seven')stats.push('七音 '+(r.marks||0)+'/7');
- if(actor.skill==='ascend')stats.push('强化 '+r.boost+' 枚 · +'+(1+r.boost));
+ if(actor.skill==='ascend')stats.push('强化 '+r.boost+' 枚');
+ if(r.actingFor!=null)stats.push('替身出牌');
+ if(r.coerce)stats.push('胁迫 '+r.coerce);
+ if(r.joy||r.loss)stats.push('狂欢 '+r.joy+' · 失落 '+r.loss);
+ if(r.energy)stats.push((r.freeForm?'万化中 ':'万化 ')+r.energy+'%');
+ if(r.bomb)stats.push('激励 · 单牌作炸弹，剩余 1 次');
  if(r.prison)stats.push('禁锢 '+r.prison);
  if(r.inspire)stats.push('激励 '+r.inspire);
- if(r.skillBan)stats.push('技能封禁 '+r.skillBan+' 回合');
- if(r.judgeBoost)stats.push('判定强化 '+r.judgeBoost+' 枚');
+ if(r.judgeBoost)stats.push('判定强化 +5 · 剩余 '+r.judgeBoost+' 次');
  if(r.debt)stats.push('奉还 '+r.debt);
- if(r.shield)stats.push('免发 '+r.shield+' 回合');
- if(r.ban)stats.push('禁手 '+r.ban+' 回合');
  if(actor.zoneCount)stats.push('展示区 '+actor.zoneCount+' 张');
  if(actor.boundTo?.length)stats.push('绑定 '+actor.boundTo.join('、'));
  const marks=r.suits||[];
@@ -59,7 +157,7 @@ function conveyorResources(actor,label=''){
 function conveyorTable(r,g){
  const c=g.conveyor, me=r.seat??r.viewSeat??0, actor=c.actors.find(a=>a.id===c.actor), own=r.players[me], controlled=!r.spectator&&!own.autoplay&&!g.finished.includes(me), q=c.choice;
  const activeSkill=conveyorActiveSkills.has(c.skill)&&!c.resources?.skillBan;
- const available=controlled&&g.phase==='play'&&!c.waiting&&!g.finished.includes(me);
+ const available=controlled&&g.phase==='play'&&(!c.waiting||g.hand.some(x=>x.rank===18))&&!g.finished.includes(me);
  const positions=['bottom','left','top','right'];
  const waitingActor=c.waitingActor??(c.waiting?c.actors.find(a=>a.name===c.waiting)?.id:null);
  const actingSeat=waitingActor!=null?c.actors.find(a=>a.id===waitingActor)?.owner:g.phase==='play'&&!g.priorityWaiting?g.turn:null;
@@ -68,7 +166,7 @@ function conveyorTable(r,g){
   const actors=c.actors.filter(a=>a.owner===s),place=g.finished.indexOf(s),skill=conveyorSkill(actors[0]?.skill??p.skill);
   const local=!r.spectator&&!r.replay&&s===r.seat, turn=actingSeat===s;
   const portrait=`<div class="seat-portrait">${playerAvatar(p,s)}<small class="seat-role">等级 ${ranks[(g.scores[s]||0)+3]}</small></div>`;
-  const details=`<div><div class="seat-meta">${place>=0?'第 '+(place+1)+' 名 · 已走完':actors.map((a,i)=>a.count+(actors.length>1?' 张（'+(i===0?'A':'B')+'）':' 张')).join(' / ')}${p.autoplay?'<span class="autoplay-status">托管中</span>':''}${p.connected===false?' · 离线':''}</div>${skill?`<button type="button" class="text-button seat-skill" data-action="cv-skill-info" data-skill="${esc(skill.id)}" aria-label="查看 ${esc(p.name)} 的技能：${esc(skill.name)}">${esc(skill.name)}</button>`:''}${actors.map((a,i)=>conveyorResources(a,actors.length>1?i===0?'A':'B':'')).join('')}</div>`;
+  const details=`<div><div class="seat-meta">${place>=0?'第 '+(place+1)+' 名 · 已走完':actors.map((a,i)=>a.count+(actors.length>1?' 张（'+(i===0?'A':'B')+'）':' 张')).join(' / ')}${p.autoplay?'<span class="autoplay-status">托管中</span>':''}${p.connected===false?' · 离线':''}</div>${skill?`<button type="button" class="text-button seat-skill" data-action="cv-skill-info" data-skill="${esc(skill.id)}" aria-label="查看 ${esc(p.name)} 的技能：${esc(skill.name)}">${esc(skill.name)}</button>`:''}${actors.map((a,i)=>conveyorResources(a,actors.length>1?i===0?'A':'B':'',c.actors)).join('')}</div>`;
   if(local)ownProfile=`<div class="own-player ${turn?'turn':''}" data-own-seat="${s}">${portrait}${details}</div>`;
   const plays=actors.map((a,i)=>{
    let content='';
@@ -108,7 +206,7 @@ function conveyorTable(r,g){
  const focus=c.actors.filter(a=>a.owner===me);
  const cardOptions=g.hand.some(x=>x.rank===14&&(x.suit==='S'||c.skill==='wild'))?'<button class="text-button" data-action="declare-wild" hidden>指定赖子</button>':'';
  const options=cardOptions+(c.skill==='double'?'<button class="text-button" data-action="cv-double" hidden>拆解</button>':'');
- const skillButton=`<button class="${activeSkill?'secondary':'text-button'} conveyor-skill-button" data-action="cv-skill-use" ${activeSkill&&(!controlled||g.phase!=='play'||c.skill!=='pressure'&&(c.waiting||c.turnActor!==c.actor)||actor?.resources.ban)?'disabled':''}>${activeSkill&&c.skill==='scavenge'?'取牌并跳过':(activeSkill?'发动':'查看')+esc(conveyorSkill(c.skill)?.name||'技能')}</button>`;
+ const skillButton=`<button class="${activeSkill?'secondary':'text-button'} conveyor-skill-button" data-action="cv-skill-use" ${activeSkill&&(!controlled||g.phase!=='play'||c.skill!=='pressure'&&(c.waiting||c.turnActor!==c.actor)||actor?.resources.ban)?'disabled':''}>${activeSkill&&c.skill==='scavenge'?'顺手牵羊':(activeSkill?'发动':'查看')+esc(conveyorSkill(c.skill)?.name||'技能')}</button>`;
  const focusButtons=focus.length>1&&g.phase!=='draft'?`<div class="hand-identities" aria-label="切换手牌">${focus.map((a,i)=>`<button class="${a.id===c.actor?'primary':'secondary'}" data-action="cv-focus" data-actor="${a.id}" aria-pressed="${a.id===c.actor}">手牌 ${i===0?'A':'B'} · ${a.count}${g.phase==='play'&&a.id===c.turnActor?' · 出牌':''}</button>`).join('')}</div>`:'';
  const draft=g.phase==='draft'&&!c.drafted?`<div class="draft-controls"><span>${c.skill==='twins'?'选择给手牌 A 的 '+c.keep+' 张，其余给 B':'请选择 '+c.keep+' 张保留'}</span><button class="primary" data-action="cv-keep" ${!controlled?'disabled':''}>确认保留 ${c.keep} 张</button></div>`:'';
  const zones=`${c.zone.length?`<details class="conveyor-zone" data-table-panel="zone"><summary>展示区 · ${c.zone.length} 张未出牌</summary><div>${c.zone.map(x=>`<button class="secondary" data-action="cv-retrieve" data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]}</button>`).join('')}</div></details>`:''}${c.boundHands.map(h=>`<details data-table-panel="bound-${esc(h.seat??h.name)}"><summary>绑定手牌 · ${esc(h.name)}</summary>${h.cards.map(x=>`${ranks[x.rank]}${suits[x.suit]}${x.effective!==undefined&&x.effective!==x.rank?'→'+(x.effective===g.main?'主':'')+ranks[x.effective]:''}`).join(' ')}${h.zone?.length?`<p>未出展示区：${h.zone.map(x=>`${ranks[x.rank]}${suits[x.suit]}`).join(' ')}</p>`:''}</details>`).join('')}`;
@@ -133,12 +231,13 @@ function conveyorChoice(q,c){
   const alternate={redirect:['redirect','转给别人'],request:['request','向其他人窃取'],trade:['judge','翻牌判定']}[skill];
   extra+=skillOptions('effect','方式',[['normal','普通发牌'],alternate]);
  }
- if(['pursuit','deal'].includes(q.kind)){
-  const minimum=q.kind==='pursuit'?0:1;
+ if(['pursuit','deal','miss','anchor-draw'].includes(q.kind)){
+  const minimum=q.kind==='pursuit'?0:skill==='extra'&&q.kind==='deal'?2:1;
   const counts=Array.from({length:(q.maximum??10)-minimum+1},(_,i)=>i+minimum);
   extra+=skillOptions('value','获得张数',counts.map(n=>[n,n+' 张']),{className:'skill-draw-count'});
  }
  if(q.kind==='deal'&&skill==='redirect')extra+=skillOptions('target','目标',conveyorTargets(c),{className:'skill-draw-target'});
+ if(q.kind==='redeem-ban')extra=skillOptions('target','目标',conveyorTargets(c).filter(([id])=>q.targets.includes(id)));
  if(q.kind==='bond')extra=skillOptions('target','目标',[...(q.required?[]:[['','保持现状']]),...conveyorTargets(c)]);
  if(q.kind==='suitmark')extra=skillOptions('suit','烙印花色',suitOptions(q.suits),{className:'skill-suit-options'});
  if(q.kind==='duel-start')extra=skillOptions('value','选择',[[0,'不发动'],[1,'发起死斗']]);
@@ -146,7 +245,7 @@ function conveyorChoice(q,c){
 }
 function conveyorChoiceProgress(q,handCount){
  const count=q.cards?conveyorChosen.length:selected.size;
- const exact=['maximum','urgent-max','duel'].includes(q.kind)?1:['discard','give'].includes(q.kind)?Math.min(q.count,handCount):q.kind==='stars'?q.cards.length:null;
+ const exact=['maximum','urgent-max','duel','gift-card'].includes(q.kind)?1:['discard','give','swap-other'].includes(q.kind)?Math.min(q.count,handCount):q.kind==='stars'?q.cards.length:null;
  const maximum=['retain','buy'].includes(q.kind)?1:q.kind==='split'?handCount-1:['redemption','inspire','scavenge'].includes(q.kind)?q.maximum??null:null;
  const minimum=['split','scavenge'].includes(q.kind)?1:0;
  const labels={redemption:q.title,inspire:q.title,discard:q.title,give:q.title,duel:q.title,stars:'按点击顺序排列，左侧先发',retain:'选中的牌会保留',buy:'选中的牌会买入',reflux:'选中的已出牌放回牌堆底',stash:'选中的手牌存入展示区',split:'选中的牌分给手牌 B'};
@@ -159,21 +258,21 @@ function conveyorAfterRender(){
  const q=g.conveyor.choice;
  if(q){const progress=conveyorChoiceProgress(q,g.hand.length),label=$('.choice-progress'),submit=$('#cv-choice-form button[type="submit"]');if(label)label.textContent=progress.text;if(submit)submit.disabled=!progress.valid;}
  if(g.phase==='draft'&&!g.conveyor.drafted){const b=$('[data-action="cv-keep"]');if(b){b.textContent=(g.conveyor.skill==='twins'?'确认分牌':'确认保留')+' · '+selected.size+' / '+g.conveyor.keep;b.disabled=!!r.players[r.seat]?.autoplay||selected.size!==g.conveyor.keep;}}
- if(r.audioWaiting||r.players[r.seat]?.autoplay)$$('[data-action^="cv-"]').filter(b=>!['cv-focus','cv-keep','cv-skill-info','cv-skill-card'].includes(b.dataset.action)&&!(b.dataset.action==='cv-skill-use'&&!conveyorActiveSkills.has(g.conveyor.skill))).forEach(b=>b.disabled=true);
- if(r.audioWaiting)$('.conveyor-choice button[type="submit"]')?.setAttribute('disabled','');
+ if(r.players[r.seat]?.autoplay)$$('[data-action^="cv-"]').filter(b=>!['cv-focus','cv-keep','cv-skill-info','cv-skill-card'].includes(b.dataset.action)&&!(b.dataset.action==='cv-skill-use'&&!conveyorActiveSkills.has(g.conveyor.skill))).forEach(b=>b.disabled=true);
+
 }
 async function conveyorPlay(){
  const g=state.room.game,c=g.conveyor;
  if(urgentSelected()){
-  if(c.waiting||c.resources?.ban){toast(c.waiting?'请先完成当前选择。':'禁手期间不能使用急牌。');return;}
+
   const urgentIds=g.hand.filter(x=>selected.has(x.id)&&(x.effective??x.rank)===18).map(x=>x.id);
   if(urgentIds.length!==1){toast('每次选择一张急牌。');return;}
   const uses=g.hand.find(x=>x.id===urgentIds[0]).urgentUses||0,forced=uses>=3;
   const effects=[
-   ['draw','目标获得两张'],['discard','弃置零至两张'],['ban','目标禁手两回合'],
-   ['shield','自己三回合免发牌'],['maximum','目标弃最大牌'],['silence','封禁目标技能三回合'],
+   ['draw','目标获得五张'],['discard','弃置零至两张'],['ban','目标禁手两回合'],
+   ['shield','自己四回合免发牌'],['maximum','目标弃最大牌'],['silence','封禁目标技能四回合'],
    ['judge-boost','强化判定点数和花色'],['rotate','轮换并销毁急牌']
-  ].map(([effect,text])=>[effect,text,forced&&effect!=='rotate'||effect==='discard'&&g.hand.length===1]);
+  ].map(([effect,text])=>[effect,text,forced&&effect!=='rotate']);
   const targets=skillOptions('target','目标',conveyorTargets(c,false),{className:'urgent-target'});
   const directions=skillOptions('direction','轮换方向',[['counterclockwise','逆时针'],['clockwise','顺时针']],{className:'urgent-direction',hidden:true});
   showModal('cv-urgent',`<h2>急牌</h2><p>此牌已使用 ${uses} 次${forced?'，本次必须轮换并销毁':'；不废弃使用最多三次'}。</p><form id="cv-urgent-form" class="form">${urgentIds.map(id=>`<input type="hidden" name="urgentIds" value="${esc(id)}">`).join('')}${skillOptions('effect','效果',effects,{className:'urgent-effects'})}<div class="urgent-discard-picker" hidden><p class="urgent-discard-count">选择要弃的牌（最多两张，可不选）</p><div class="choice-cards">${g.hand.filter(x=>!urgentIds.includes(x.id)&&(x.effective??x.rank)!==18).map(x=>`<label class="urgent-discard-card ${['H','D'].includes(x.suit)?'red':''}"><span>${ranks[x.rank]}${suits[x.suit]}</span><input type="checkbox" name="discardIds" value="${esc(x.id)}" ${selected.has(x.id)?'checked':''}></label>`).join('')}</div></div>${targets}${directions}<p class="form-error"></p><button class="primary" type="submit">使用急牌</button></form>`);
@@ -184,26 +283,24 @@ async function conveyorPlay(){
 }
 async function conveyorUseSkill(){
  const c=state.room.game.conveyor;
- if(c.resources?.skillBan){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p>技能封禁 · 剩余 ${c.resources.skillBan} 回合</p><p class="skill-description">${esc(s.text)}</p><button class="secondary" data-action="close">关闭</button>`);return;}
- if(['scavenge','bond'].includes(c.skill)){await gameAction('skill',{actor:c.actor});resetConveyorSelection();return;}
- const active={balance:'转换',gift:'恩赐',pressure:'施压',ascend:'重铸·至高强化',seven:'重铸·七音',judgment:'投骰',trade:'献祭',bond:'灵魂绑定'};
- if(!active[c.skill]){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p class="skill-description">${esc(s.text)}</p><p>对应时机会提供操作。</p><button class="secondary" data-action="close">关闭</button>`);return;}
- const targetOptions=['gift','pressure'].includes(c.skill)?skillOptions('target','目标',conveyorTargets(c)):'';
- const sevenOptions=c.skill==='seven'?`${skillOptions('effect','操作',[['store','储存所选手牌'],['release','打出七连顺子',c.resources.marks!==7]])}<section class="seven-picker" hidden>
-  ${skillOptions('startRank','顺子起点',Array.from({length:6},(_,i)=>[i+3,ranks[i+3]+' 起']))}
-  <div class="seven-suits">${Array.from({length:7},(_,i)=>`<div class="seven-suit-row"><strong data-seven-rank>${ranks[i+3]}</strong>${skillOptions('markSuit'+i,'第 '+(i+1)+' 张花色',suitOptions(),{className:'skill-suit-options'})}</div>`).join('')}</div>
+ if(c.resources?.skillBan){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p>技能封禁 · 剩余 ${c.resources.skillBan} 回合</p><p class="skill-description">${skillDescription(s)}</p><button class="secondary" data-action="close">关闭</button>`);return;}
+ if(['bond','show','coerce','encourage'].includes(c.skill)){await gameAction('skill',{actor:c.actor});resetConveyorSelection();return;}
+ const active={scavenge:'顺手牵羊',redirect:'替身',balance:'转换',gift:'恩赐',pressure:'施压',ascend:'至高强化',seven:'七音',judgment:'投骰',trade:'献祭',bond:'灵魂绑定'};
+ if(!active[c.skill]){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p class="skill-description">${skillDescription(s)}</p><p>对应时机会提供操作。</p><button class="secondary" data-action="close">关闭</button>`);return;}
+ const targetOptions=['gift','pressure','redirect','scavenge'].includes(c.skill)?skillOptions('target','目标',conveyorTargets(c)):'';
+ const sevenOptions=c.skill==='seven'?`${skillOptions('effect','操作',[['store','储存所选手牌'],['release','指定七张牌加入手牌',c.resources.marks!==7]])}<section class="seven-picker" hidden>
+  <div class="seven-suits">${Array.from({length:7},(_,i)=>`<div class="seven-suit-row">${skillOptions('markRank'+i,'第 '+(i+1)+' 张',Array.from({length:16},(_,j)=>[j+3,ranks[j+3]]))}${skillOptions('markSuit'+i,'花色',suitOptions(['S','H','C','D','T','X']))}</div>`).join('')}</div>
  </section>`:'';
- showModal('cv-skill',`<h2>${active[c.skill]}</h2><p class="skill-description">${esc(conveyorSkill(c.skill).text)}</p>${c.skill==='judgment'?'':`<p class="skill-picked-count">当前选中 ${selected.size} 张牌。</p><div class="skill-hand-picker" aria-label="技能选牌">${state.room.game.hand.map(x=>`<button type="button" class="choice-card ${selected.has(x.id)?'chosen':''} ${['H','D'].includes(x.suit)?'red':''}" aria-pressed="${selected.has(x.id)}" data-action="cv-skill-card" data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]}</button>`).join('')}</div>`}<form class="form" id="cv-skill-form">${targetOptions}${sevenOptions}<p class="form-error"></p><button class="primary" type="submit">${c.skill==='balance'?'换 '+selected.size+' 张并结束行动':c.skill==='judgment'?'翻牌判定':'确认使用'}</button></form>`);
+ showModal('cv-skill',`<h2>${active[c.skill]}</h2><p class="skill-description">${skillDescription(conveyorSkill(c.skill))}</p>${c.skill==='judgment'?'':`<p class="skill-picked-count">当前选中 ${selected.size} 张牌。</p><div class="skill-hand-picker" aria-label="技能选牌">${state.room.game.hand.map(x=>`<button type="button" class="choice-card ${selected.has(x.id)?'chosen':''} ${['H','D'].includes(x.suit)?'red':''}" aria-pressed="${selected.has(x.id)}" data-action="cv-skill-card" data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]}</button>`).join('')}</div>`}<form class="form" id="cv-skill-form">${targetOptions}${c.skill==='scavenge'?'<label>取牌数量<input name="value" type="number" min="1" value="1" required></label>':''}${sevenOptions}<p class="form-error"></p><button class="primary" type="submit">${c.skill==='balance'?'换 '+selected.size+' 张并结束行动':c.skill==='judgment'?'翻牌判定':'确认使用'}</button></form>`);
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-action^="cv-"]');if(!b||b.disabled)return;
  const action=b.dataset.action,c=state.room?.game?.conveyor;
  try{
- if(action==='cv-browse-group'){skillBrowseGroup=b.dataset.group;renderedKey='';render();$(`[data-action="cv-browse-group"][data-group="${skillBrowseGroup}"]`)?.focus({preventScroll:true});return;}
- if(action==='cv-skill-info'){const s=conveyorSkill(b.dataset.skill);if(!s)return;showModal('cv-skill-info',`<h2>${esc(s.name)}</h2><p>${s.deal} 选 ${s.keep} · ${conveyorGroups[s.group]}</p><p class="skill-description">${esc(s.text)}</p><div class="phase-actions"><button class="secondary" data-action="close">${c?'关闭':'取消'}</button>${c?'':`<button class="primary" data-action="cv-skill-select" data-skill="${s.id}">确认选择</button>`}</div>`);}
+ if(action==='cv-skill-info'){const s=conveyorSkill(b.dataset.skill);if(!s)return;showModal('cv-skill-info',`<h2>${esc(s.name)}</h2><p>${s.deal} 选 ${s.keep}</p><p class="skill-description">${skillDescription(s)}</p><div class="phase-actions"><button class="secondary" data-action="close">${c?'关闭':'取消'}</button>${c?'':`<button class="primary" data-action="cv-skill-select" data-skill="${s.id}">确认选择</button>`}</div>`);}
  if(action==='cv-skill-select'){if(await mutation('skill',{skill:b.dataset.skill}))closeModal();}
  if(action==='cv-keep'){if(await gameAction('keep',{ids:[...selected],actor:c.actor,matchId:state.room.matchId})){resetConveyorSelection();renderedKey='';render();}}
- if(action==='cv-focus'){await gameAction('focus',{actor:Number(b.dataset.actor)});resetConveyorSelection();}
+ if(action==='cv-focus')await focusHand(state.room,Number(b.dataset.actor));
  if(action==='cv-choice-original'){conveyorChosen=c.choice.cards.map(x=>x.id);$('#cv-choice-form').requestSubmit();}
  if(action==='cv-choice-card'){const id=b.dataset.id;conveyorChosen=conveyorChosen.includes(id)?conveyorChosen.filter(i=>i!==id):[...conveyorChosen,id];renderedKey='';render();}
  if(action==='cv-skill-card'){const id=b.dataset.id;selected.has(id)?selected.delete(id):selected.add(id);b.classList.toggle('chosen',selected.has(id));b.setAttribute('aria-pressed',selected.has(id));$('.skill-picked-count').textContent='当前选中 '+selected.size+' 张牌。';if(c.skill==='balance')$('#cv-skill-form button[type=submit], #cv-skill-form button.primary').textContent='换 '+selected.size+' 张并结束行动';selectionUpdate();}
@@ -214,9 +311,12 @@ document.addEventListener('click',async e=>{
   if(!hand.length){toast('先选择一张 K、A、2 或主牌。');return;}
   const numbers=[3,4,5].filter(rank=>rank!==state.room.game.main).map(rank=>[rank,ranks[rank]]);
   showModal('cv-double',`<h2>拆解</h2><form class="form" id="cv-double-form">
-   ${skillOptions('sourceCard','原牌',hand.map(x=>[x.id,ranks[x.rank]+suits[x.suit]]))}
-   ${[0,1].map(i=>`<section class="skill-card-pair"><h3>第 ${i+1} 张</h3>${skillOptions('rank'+i,'点数',numbers,{value:conveyorDouble?.ranks[i]})}${skillOptions('suit'+i,'花色',suitOptions(),{className:'skill-suit-options',value:conveyorDouble?.suits[i]})}</section>`).join('')}
+   ${skillOptions('sourceCard','原牌',hand.map(x=>[x.id,ranks[x.rank]+suits[x.suit]+(splitFor(x.id)?'（已拆）':'')]))}
+   ${skillOptions('size','拆解数量',[[2,'两张'],[3,'三张']],{value:activeSplits()[0]?.ranks.length||2})}
+   ${[0,1,2].map(i=>`<section class="skill-card-pair"><h3>第 ${i+1} 张</h3>${skillOptions('rank'+i,'点数',numbers,{value:activeSplits().at(-1)?.ranks[i]??numbers[0][0]})}${skillOptions('suit'+i,'花色',suitOptions(),{className:'skill-suit-options',value:activeSplits().at(-1)?.suits[i]??'S'})}</section>`).join('')}
    <button class="primary" type="submit">确认指定</button>
+
+   <button class="secondary" type="submit" value="reset">全部按原牌出</button>
   </form>`);
  }
  }catch(error){toast(error.message);}
@@ -226,8 +326,8 @@ function conveyorUrgentUpdate(form){
  form.querySelector('.urgent-discard-picker').hidden=effect!=='discard';
  form.querySelector('.urgent-target').hidden=!['draw','ban','maximum','silence'].includes(effect);
  form.querySelector('.urgent-direction').hidden=effect!=='rotate';
- const boxes=[...form.querySelectorAll('[name=discardIds]')],count=boxes.filter(x=>x.checked).length,discard=form.elements.effect.value==='discard',limit=Math.min(2,Math.max(0,state.room.game.hand.length-2));
- form.querySelector('.urgent-discard-count').textContent='已选 '+count+' / '+limit+' 张，至少留一张手牌';
+ const boxes=[...form.querySelectorAll('[name=discardIds]')],count=boxes.filter(x=>x.checked).length,discard=form.elements.effect.value==='discard',limit=Math.min(2,Math.max(0,state.room.game.hand.length-1));
+ form.querySelector('.urgent-discard-count').textContent='已选 '+count+' / '+limit+' 张，可以出完';
  boxes.forEach(x=>{x.disabled=count>=limit&&!x.checked;x.closest('label').classList.toggle('chosen',x.checked);});
  form.querySelector('button.primary').disabled=discard&&count>limit;
 }
@@ -253,9 +353,17 @@ document.addEventListener('submit',async e=>{
  if(f.id==='cv-double-form'){
   const data=new FormData(f);
   const id=data.get('sourceCard');
-  if(!selected.has(id)||!state.room.game.hand.some(card=>card.id===id))throw Error('请选择还在手中的原牌。');
-  conveyorDouble={id,ranks:[0,1].map(i=>Number(data.get('rank'+i))),suits:[0,1].map(i=>data.get('suit'+i))};
-  delete wildcardMap[id];
+  const g=state.room.game;
+  const ids=g.hand.filter(x=>selected.has(x.id)&&[13,14,15,g.main].includes(x.rank)&&id===x.id).map(x=>x.id);
+  if(!ids.length)throw Error('请选择还在手中的原牌。');
+  const mode=e.submitter?.value;
+  const pairs=[];
+  const indices=data.get('size')==='3'?[0,1,2]:[0,1];
+  if(!mode)for(const source of ids){
+   pairs.push({id:source,ranks:indices.map(i=>Number(data.get('rank'+i))),suits:indices.map(i=>data.get('suit'+i))});
+   delete wildcardMap[source];
+  }
+  conveyorDouble=pairs.length?pairs:null;
   closeModal();selectionUpdate();return;
  }
  const error=f.querySelector('.form-error');if(error)error.textContent='';
@@ -264,13 +372,14 @@ document.addEventListener('submit',async e=>{
   action='choice';args.ids=c.choice.cards?conveyorChosen:[...selected];
   if(f.elements.value)args.value=c.choice.kind==='duel-start'?f.elements.value.value==='1':Number(f.elements.value.value);
  }
- if(f.id==='cv-urgent-form'){action='urgent';args.ids=[...f.querySelectorAll('[name=urgentIds]')].map(x=>x.value);if(f.elements.effect.value==='discard')args.ids.push(...[...f.querySelectorAll('[name=discardIds]:checked')].map(x=>x.value));args.direction=f.elements.direction.value;}
+ if(f.id==='cv-urgent-form'){action='urgent';args.matchId=state.room.matchId;args.ids=[...f.querySelectorAll('[name=urgentIds]')].map(x=>x.value);if(f.elements.effect.value==='discard')args.ids.push(...[...f.querySelectorAll('[name=discardIds]:checked')].map(x=>x.value));args.direction=f.elements.direction.value;}
  if(f.elements.target&&f.elements.target.value!=='')args.target=Number(f.elements.target.value);
  if(f.elements.effect)args.effect=f.elements.effect.value;
  if(f.elements.suit)args.suit=f.elements.suit.value;
- if(f.elements.startRank&&args.effect==='release'){args.ranks=Array.from({length:7},(_,i)=>Number(f.elements.startRank.value)+i);args.suits=Array.from({length:7},(_,i)=>f.elements['markSuit'+i].value);}
+ if(f.id==='cv-skill-form'&&f.elements.value)args.value=Number(f.elements.value.value);
+ if(f.elements.markRank0&&args.effect==='release'){args.ranks=Array.from({length:7},(_,i)=>Number(f.elements['markRank'+i].value));args.suits=Array.from({length:7},(_,i)=>f.elements['markSuit'+i].value);}
  if(await gameAction(action,args)){resetConveyorSelection();conveyorChosen=[];if(f.id!=='cv-choice-form')closeModal();renderedKey='';render();}
  }catch(error){const target=f.querySelector('.form-error');if(target)target.textContent=error.message;else toast(error.message);}
 });
 
-function conveyorRules(){showModal('cv-rules',`<h2>传送带 · S0 V0.10.1</h2><p>四人各自为战，固定 110 张牌，不使用爆牌、进贡和升变，沿用 4A4A4 标准牌型。每人独立记录等级，第一名升两级、第二名升一级，其他人不变；下一局使用第一名的主牌。通常打到只剩一人时结算。建房启用「首位走完即结算」后，首位走完的人加 2 分，其余不加分，本轮立即结束。行动后自动发一张；前两次轮到自己时，出空仍继续发一张；第三次起走完手牌与未出展示区才可获胜。使用急牌轮换手牌时，将弃牌堆中随机一半的非急牌（向下取整）洗混后放回牌堆底。4A4 类组合按牌面上的 4 和 A 判定。</p><p>技能可以重复选择。出牌、不出或被跳过后进入抽牌阶段，默认抽一张，随后扣除已生效的回合效果。插入勾、点、叉也算一次行动。特殊出牌直接取得牌权时，完成响应后，其余在场玩家各结算一次抽牌，再由持有自由牌权的人领出。开局先手不触发自由牌权技能。前两次出空仍抽一张，第三次起清空手牌和未出展示区后即走完。</p><p>2 为 15，主牌为 16。判定时小王为 20、大王为 25、急牌为 2。主牌参与顺子时按原点数。判定牌弃置，不算真实出牌。</p><p>正式对局中，急牌可以在别人的出牌阶段插入，但不能打断选牌或判定。急牌可加牌、弃牌、禁手、免抽、弃最大牌、封禁技能三回合、强化判定，或轮换并销毁。每张急牌最多不废弃使用三次，第四次必须轮换。封禁只暂停技能效果，印记保留。</p>${(state.room.skills||[]).map(s=>`<details><summary>${esc(s.name)} · ${s.deal} 选 ${s.keep}</summary><p class="skill-description">${esc(s.text)}</p></details>`).join('')}`);}
+function conveyorRules(){showModal('cv-rules',`<h2>传送带 · S1 Split 1 · V1.0</h2><p>四人各自为战，固定 110 张牌，不使用爆牌、进贡和升变，沿用 4A4A4 标准牌型。每人独立记录等级，第一名升两级、第二名升一级，其他人不变；下一局使用第一名的主牌。通常打到只剩一人时结算。建房启用「首位走完即结算」后，首位走完的人加 2 分，其余不加分，本轮立即结束。行动后自动发一张；前两次轮到自己时，出空仍继续发一张；第三次起走完手牌与未出展示区才可获胜。使用急牌轮换手牌时，将弃牌堆中随机一半的非急牌（向下取整）洗混后放回牌堆底。4A4 类组合按牌面上的 4 和 A 判定。</p><p>技能可以重复选择。出牌、不出或被跳过后进入抽牌阶段，默认抽一张，随后扣除已生效的回合效果。插入勾、点、叉也算一次行动。特殊出牌直接取得牌权时，完成响应后，其余在场玩家各结算一次抽牌，再由持有自由牌权的人领出。开局先手不触发自由牌权技能。前两次出空仍抽一张，第三次起清空手牌和未出展示区后即走完。</p><p>2 为 15，主牌为 16。判定时小王为 20、大王为 25、急牌为 2。主牌参与顺子时按原点数。判定牌视为已打出，结算后进入弃牌堆。</p><p>急牌可以随时使用。可令目标抓五张、弃自己零至两张（可出完）、禁手两回合、免抽四回合、弃最大牌、封禁技能四回合或强化下一次判定。第四次必须轮换，随机回收一半已打出的非急牌，其余销毁。RM 模式每局禁用已选技能，可选少于六个时仅解禁最早一局的技能。</p>${(state.room.skills||[]).map(s=>`<details><summary>${esc(s.name)} · ${s.deal} 选 ${s.keep}</summary><p class="skill-description">${skillDescription(s)}</p></details>`).join('')}`);}

@@ -107,6 +107,9 @@ def persist_result(room, reason='normal'):
                 c.execute('INSERT INTO rating_events VALUES(?,?,?)', (room['matchId'], player['id'], change))
     STATS.finish(room, 'completed', reason)
     room['settled'] = True
+    if g.mode == 'conveyor':
+        from conveyor_skills import rotate_rm
+        rotate_rm(room, g.core.skills)
     g.announce('真人对局已结算积分。' if rated else '练习对局：含AI玩家，本局不计积分。')
 
 def room_of(uid):
@@ -124,7 +127,7 @@ def leave_room(room, uid):
         return
     if room.get('game') and room['game'].phase != 'over': STATS.finish(room, 'interrupted', 'leave')
     room['players'] = [p for p in room['players'] if p['id'] != uid]
-    room['game'] = None; room.pop('audioEvent', None)
+    room['game'] = None; room.pop('audioEvent', None); room.pop('audioQueue', None)
     humans = [p for p in room['players'] if not p.get('bot') and not p.get('departed')]
     if not humans: del ROOMS[room['code']]
     elif room['host'] == uid:
@@ -135,6 +138,13 @@ def leave_room(room, uid):
             if room['host'] in MODEL_CONFIG: room['modelConfig'] = MODEL_CONFIG[room['host']].copy()
 
 def audio_waiting(room):
+    while not current_audio_waiting(room):
+        if not room.get('audioQueue'): return False
+        event = room['audioEvent'] = room['audioQueue'].pop(0)
+        event['expires'] = time.monotonic() + event.pop('timeout')
+    return True
+
+def current_audio_waiting(room):
     event = room.get('audioEvent')
     if not event or time.monotonic() >= event['expires']: return False
     active = {p['id'] for p in room['players'] if not p.get('bot') and p.get('audioEnabled')
@@ -146,9 +156,14 @@ def queue_audio(room, items):
     # A suspended browser or a stalled audio request must not lock the table.
     animation_cards = sum(item.get('count', 0) for item in items if 'dealTo' in item and not item.get('voice'))
     timeout = 12 + len(items) + animation_cards * .12
-    room['audioEvent'] = {'id': room['audioSequence'], 'items': items,
+    event = {'id': room['audioSequence'], 'items': items,
                           'listeners': [p['id'] for p in room['players'] if not p.get('bot') and p.get('audioEnabled')],
                           'acknowledged': [], 'expires': time.monotonic() + timeout}
+    if audio_waiting(room):
+        event['timeout'] = timeout
+        room.setdefault('audioQueue', []).append(event)
+    else:
+        room['audioEvent'] = event
     g = room.get('game')
     if room.get('priorityClock') and (audio_waiting(room) or g and g.mode == 'conveyor' and g.core.pending):
         room['priorityClock'].setdefault('pausedAt', time.time())
@@ -184,6 +199,19 @@ def priority_responder(g):
     actor = core.priority['pending'][0]
     return (core.owners[actor] if g.mode == 'conveyor' else actor, actor)
 
+def auto_pass_due(room):
+    g = room['game']
+    core = g.core if g.mode == 'conveyor' else g
+    if g.phase != 'play': return False
+    player = room['players'][g.turn]
+    if player.get('bot') or player.get('autoplay'): return g.forced_pass()
+    key = (room.get('matchId'), room['revision'], core.turn, core.play_number)
+    if room.get('passKey') != key:
+        forced = core.forced_pass(ordinary=True)
+        room['passKey'] = key
+        room['passAt'] = time.monotonic() + 5 if forced else None
+    return room.get('passAt') is not None and time.monotonic() >= room['passAt']
+
 def update_priority_clock(room, expire=True):
     g = room.get('game')
     responder = priority_responder(g)
@@ -196,7 +224,7 @@ def update_priority_clock(room, expire=True):
     clock = room.get('priorityClock')
     now = time.time()
     if not clock or clock['key'] != key:
-        clock = room['priorityClock'] = dict(key=key, seat=seat, actor=actor, expires=now+5)
+        clock = room['priorityClock'] = dict(key=key, seat=seat, actor=actor, expires=now+10)
         room['revision'] += 1
     if audio_waiting(room) or g.mode == 'conveyor' and g.core.pending:
         clock.setdefault('pausedAt', now)
@@ -214,6 +242,7 @@ def perform_game_action(room, seat, move):
     clock = room.get('priorityClock')
     g = room['game']
     pressure = g.mode == 'conveyor' and move.get('action') == 'skill' and g.core.skills[g.actor(seat, move.get('actor'))] == 'pressure'
+    pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='retrieve' and g.core.skills[g.actor(seat,move.get('actor'))]=='stash')
     choice = g.mode == 'conveyor' and move.get('action') == 'choice' and g.core.pending and g.core.owners[g.core.pending[0]['seat']] == seat
     urgent = move.get('action') == 'urgent'
     responder = priority_responder(g)
@@ -224,7 +253,7 @@ def perform_game_action(room, seat, move):
         if clock and clock['key'][1:] == (g.play_number, actor) and move['action'] == 'pass':
             move = {**move, 'action': 'priority-decline'}
     drafting = opening_keep(g, move['action'])
-    if not drafting and audio_waiting(room): raise RuleError('等待本次行动播报完成。')
+    if not drafting and audio_waiting(room) and (room['players'][seat].get('bot') or room['players'][seat].get('autoplay')): raise RuleError('等待本次行动播报完成。')
     if move['action'] == 'reaction-decline':
         g.action(seat, **move)
         return
@@ -293,6 +322,7 @@ def perform_game_action(room, seat, move):
     if items: queue_audio(room, items)
 
 CHAT_PHRASES = (
+    '回上不管你',
     '悲', '你能秒我？', '你可以来点核', '爽！爽爽爽！', 'どうぞ。',
     '白居易！', '那我就跑了。', '急了。', '脑子不清醒？',
 )
@@ -311,6 +341,7 @@ def can_watch_finished(game, seat):
 
 def room_view(room, uid):
     player_seat = next((i for i, p in enumerate(room['players']) if p['id'] == uid and not p.get('departed')), None)
+    audio_waiting(room)
     opening = update_opening_clock(room)
     g = None if room.get('preparingNext') else room.get('game')
     finished_watch = can_watch_finished(g, player_seat) and uid in room.get('finishedWatch', ())
@@ -328,6 +359,9 @@ def room_view(room, uid):
         shown = room.get('shownSeats', ()) if room.get('shownMatch') == room.get('matchId') else ()
         watching = finished_watch or (spectator and room['options'].get('allowSpectators') and not room.get('single'))
         game['publicHands'] = core.public_hands(None if watching else shown)
+        if g.mode=='conveyor' and not watching:
+            game['publicHands'].extend(dict(owner=core.owners[i],actor=i,cards=core.visible_hand(i))
+                for i,state in enumerate(core.resources) if state.get('reveal') and core.owners[i] not in shown)
         if g.mode != 'conveyor' and not watching and g.phase != 'over':
             game['tension'] = any(0 < initial and len(hand) * 10 <= initial * 3 for hand, initial in zip(core.hands, core.initial_counts))
             visible = {seat, *shown, *core.reported}
@@ -336,6 +370,9 @@ def room_view(room, uid):
             expires = opening['expires']
             game['openingClock'] = {'round':opening['key'][2], 'waiting':expires is None,
                                     'remaining':10 if expires is None else max(0, math.ceil(expires - time.monotonic()))}
+        if (seat == g.turn and room.get('passAt') is not None
+                and room.get('passKey') == (room.get('matchId'), room['revision'], core.turn, core.play_number)):
+            game['autoPassSeconds'] = max(0, math.ceil(room['passAt'] - time.monotonic()))
         game['priorityWaiting'] = bool(clock or g.priority_paused())
         if responder and not owns_response: game['response'] = None
         game['priority'] = {'moves':game['response']['moves']} if game['response'] else None
@@ -344,7 +381,9 @@ def room_view(room, uid):
         game['priorityClock'] = {'mine':owns_clock, 'paused':'pausedAt' in clock,
                                  'remaining':max(0, math.ceil(clock['expires']-clock.get('pausedAt', time.time())))} if clock else None
 
-    return {'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
+    previous = room.get('game') if room.get('preparingNext') else None
+    grades = [3 + score for score in previous.scores] if previous and not previous.round_complete else []
+    return {'seatGrades': grades, 'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
             'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [{k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')} for p in room['players']],
             'skills': conveyor_skills(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
             'audioEvent': {'id':room['audioEvent']['id'], 'items':[{k:v for k,v in item.items() if k != 'recipient'} for item in room['audioEvent']['items'] if 'recipient' not in item or item['recipient'] == uid]} if room.get('audioEvent') and not spectator else None, 'audioWaiting': audio_waiting(room) if not spectator else False, 'bubbles': {str(i): room['bubbles'][p['id']]['text'] for i, p in enumerate(room['players']) if room.get('bubbles', {}).get(p['id'], {}).get('expires', 0) > time.time()}, 'game': game, 'revision': room['revision']}
@@ -462,8 +501,9 @@ def bot_loop():
                 responder = priority_responder(g) if not (g.mode == 'conveyor' and g.core.pending) else None
                 if clock and not room['players'][clock['seat']].get('autoplay'): continue
                 if g.priority_paused(): continue
-                if not responder and g.forced_pass():
+                if not responder and auto_pass_due(room):
                     perform_game_action(room, g.turn, {'action': 'pass'})
+                    if g.mode=='conveyor': persist_result(room)
                     room['revision'] += 1
                     continue
                 config = room.get('modelConfig')
@@ -715,13 +755,7 @@ class Handler(BaseHTTPRequestHandler):
                 options['tribute'] = False
                 options['recycle'] = False
                 options['firstOutEndsRound'] = b.get('options', {}).get('firstOutEndsRound') is True
-                groups = b.get('options', {}).get('skillDlc', [])
-                disabled = b.get('options', {}).get('disabledSkills', [])
-                if not isinstance(groups, list) or any(type(n) is not int or n not in (1, 2, 3, 4, 5) for n in groups): raise RuleError('技能 DLC 选项无效。')
-                if not isinstance(disabled, list) or any(k not in SKILLS for k in disabled): raise RuleError('禁用技能选项无效。')
-                options['skillDlc'] = list(set(groups)); options['disabledSkills'] = list(set(disabled))
-                if not any(can_open(skill['id']) for skill in conveyor_skills(options)):
-                    raise RuleError('传送带至少需要开放一个可以首出的技能。')
+                options['rmBan'] = b.get('options', {}).get('rmBan', True) is True
             if reserved: options = {'advancedHui': True, 'advancedDead': False, 'dlc': False, 'tribute': False, '_alternate': True}
             room = {'code': code, 'mode': mode, 'host': uid, 'players': [{'id': uid, 'name': user['username'], 'seen': time.time(), 'connected': True, 'audioEnabled': self.headers.get('X-Poker-Audio') == '1'}], 'options': options, 'game': None, 'revision': 1}
             if b.get('single') is True: room['single'] = True
@@ -737,6 +771,7 @@ class Handler(BaseHTTPRequestHandler):
                 room.pop('modelSessions', None)
                 room['settled'] = False; room['matchId'] = secrets.token_hex(16)
                 STATS.start(room)
+                room.pop('audioEvent', None); room.pop('audioQueue', None)
                 queue_audio(room, [{'effect': 'deal'}, {'voice': 'deal'}])
         elif path == '/api/join':
             if room: raise RuleError('请先离开当前房间。')
@@ -832,7 +867,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'ok': True})
             viewing_hand = path == '/api/action' and room['mode'] == 'conveyor' and b.get('action') == 'focus'
             drafting = path == '/api/action' and opening_keep(room.get('game'), b.get('action'))
-            if path in ('/api/start', '/api/prepare-next', '/api/action') and audio_waiting(room) and not (viewing_hand or drafting): raise RuleError('等待本次行动播报完成。')
+            if viewing_hand:
+                if not room.get('game') or b.get('matchId', room.get('matchId')) != room.get('matchId'): raise RuleError('对局已更新。')
+                room['game'].action(seat, 'focus', actor=b.get('actor'))
+                return self.respond({'ok': True, 'room': room_view(room, uid)})
             if path == '/api/leave':
                 if 'matchId' in b and (b.get('code') != room['code'] or b['matchId'] != room.get('matchId') or not room['game'] or room['game'].phase != 'over'):
                     raise RuleError('牌桌已更新，请重新选择是否离开。')
@@ -858,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
                 if room['mode'] != 'conveyor' or not game or game.phase != 'over' or b.get('matchId') != room.get('matchId'):
                     raise RuleError('本局结算后才能准备下一局。')
                 room['preparingNext'] = True  # Keep the settled game for the next deal's grades and opener.
-                room.pop('audioEvent', None)
+                room.pop('audioEvent', None); room.pop('audioQueue', None)
             elif path == '/api/start':
                 if not host: raise RuleError('只有房主可以开始对局。')
                 if len(room['players']) != MODES[room['mode']]: raise RuleError('请等待玩家加入或补充AI。')
@@ -870,10 +908,10 @@ class Handler(BaseHTTPRequestHandler):
                 prev = room.get('game')
                 game_options = {**room['options'], '_timedOpening':True}
                 previous = {'first': next((s for s in prev.finished if s not in getattr(prev, 'urgent_last', [])), 0), 'main': prev.next_main, 'scores': prev.scores, 'captured': prev.captured} if prev and prev.mode != 'landlord' else None
-                if prev and prev.round_complete: previous = {'first': None, 'main': 3, 'scores': [0] * (4 if prev.mode == 'conveyor' else 2), 'captured': []}
+                if prev and prev.round_complete: previous = {'first': None, 'main': 3, 'scores': [0] * len(prev.scores), 'captured': []}
                 if room['mode'] == 'conveyor':
                     choices = [s['id'] for s in conveyor_skills(room['options'])]
-                    if any(not p.get('skill') for p in room['players'] if not p.get('bot')): raise RuleError('请等待所有玩家选择技能。')
+                    if any(p.get('skill') not in choices for p in room['players'] if not p.get('bot')): raise RuleError('请等待所有玩家选择技能。')
                     for p in room['players']:
                         if p.get('bot'):
                             p['skill'] = p.get('botSkill') or secrets.choice(choices)
@@ -892,6 +930,7 @@ class Handler(BaseHTTPRequestHandler):
                 room.pop('finishedWatch', None)
                 room['settled'] = False; room['matchId'] = secrets.token_hex(16)
                 STATS.start(room)
+                room.pop('audioEvent', None); room.pop('audioQueue', None)
                 queue_audio(room, [{'effect': 'deal'}, {'voice': 'deal'}])
             elif path == '/api/hint':
                 if not room['game'] or room['game'].phase != 'play': raise RuleError('请先开始出牌。')
@@ -912,13 +951,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise RuleError('本轮开局操作已结束。')
                 elif drafting and 'matchId' in b:
                     if b['matchId'] != room['matchId']: raise RuleError('对局已更新，请重新选牌。')
-                elif room['mode'] in ('standard', 'trio') and b.get('action') == 'urgent' and 'matchId' in b:
+                elif room['mode'] in ('standard', 'trio', 'conveyor') and b.get('action') == 'urgent' and 'matchId' in b:
                     if b['matchId'] != room['matchId']: raise RuleError('对局已更新，请重新选择赠牌。')
                 elif b.get('revision') != room['revision']:
                     raise RuleError('牌桌已变化，请按最新局面出牌。')
                 args = {k: v for k, v in b.items() if k in ('action', 'ids', 'value', 'rank', 'target', 'wildcard', 'special', 'actor', 'effect', 'direction', 'double', 'ranks', 'suits', 'suit')}
-                if room['mode'] == 'conveyor' and args.get('action') == 'focus': room['game'].action(seat, **args)
-                else: perform_game_action(room, seat, args)
+                perform_game_action(room, seat, args)
                 persist_result(room)
             elif path == '/api/resign':
                 g = room.get('game')

@@ -125,7 +125,7 @@ function mountPlaytest(root){
 
   const skills=state.features?.conveyorSkills||[];
   $('[data-playtest-skills]',root).innerHTML=Array.from({length:4},(_,i)=>`<label>${i+1} 号技能
-    <select name="skill${i}"><option value="">随机选择</option>${Object.entries(conveyorGroups).map(([group,title])=>`<optgroup label="${esc(title)}">${skills.filter(s=>s.group===Number(group)).map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>`).join('');
+    <select name="skill${i}"><option value="">随机选择</option>${skills.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label>`).join('');
   launchForm.addEventListener('change',updateOptions);
   root.addEventListener('submit',async event=>{
     event.preventDefault();

@@ -31,7 +31,7 @@ MODEL_INSTRUCTIONS = """你是 VGC 的一名玩家。按 goal 争胜，仅使用
 base 是本身份已知局面。依次应用 updates，一般字段替换，hand 按牌ID更新，null 删除。rounds 是近期牌权回合，news 接在对应回合后。后续消息承接上次局面。moves 每次整表替换，写“同上”表示候选和编号完全相同。acted 是实际行动。按新局面修正 plan。
 手牌格式 ID:花色点数，> 是实际点数，# 是急牌已用次数。11/12/13/14/15/16/17/18=J/Q/K/A/2/小王/大王/急。身份按 actor 编号。
 moves 从0编号，首项是规则AI建议，每行含动作/牌型（@为比较值）、实体牌ID，以及可选参数或剩牌提示。先找立即走完或两手走完的路线。候选标注拆牌时，比较留牌的价值和这一步能否抢牌权、阻止对手走完或让自己收尾。领出先走难卸的普通牌，保留炸弹及4A4抢回牌权；开局只有能立即收尾、阻止对手走完或有具体技能收益才主动交最高牌。队友能走时让牌。threats 中是只剩一两张且可能走完的对手，避免送相同张数的低牌。传送带考虑行动后补牌。
-只返回 JSON {"index":0}。也可用 {"move":{...},"index":0} 自定动作，index 为备选。ids 用字符串ID，target 用身份编号。skill 发动技能，choice 处理窗口，排序从顶到底。回收、买牌可用空ids放弃。auto 可指定 wildcard={牌ID:{rank,suit}} 或 double={id,ranks,suits}。需要跨行动保留策略时可附加 plan（一句短话）。"""
+只返回 JSON {"index":0}。也可用 {"move":{...},"index":0} 自定动作，index 为备选。ids 用字符串ID，target 用身份编号。skill 发动技能，choice 处理窗口，排序从顶到底。回收、买牌可用空ids放弃。auto 可指定 wildcard={牌ID:{rank,suit}} 或 double={id,ranks,suits}，限一张原牌，指定两或三张。需要跨行动保留策略时可附加 plan（一句短话）。"""
 TACTICS = {
     'landlord': '叫分看成型组合、炸弹、大王和接长牌的能力；农民共用胜负，队友领先时优先给队友留牌权。',
     'basic': '对家先走也算本队抢到先机。三张顺子、两组连对可以领出；三张同点可炸，单牌可能被叉。',
@@ -159,8 +159,10 @@ def choice_moves(core, actor, choice):
         for target in core.active():
             if core.owners[target] != core.owners[actor]:
                 yield dict(action='choice', target=target)
+    elif kind in ('anchor-draw','miss'):
+        for n in range(1,choice['maximum']+1): yield dict(action='choice',value=n)
     elif kind in ('deal', 'pursuit', 'duel-start'):
-        values = range(1, choice['maximum'] + 1) if kind == 'deal' else range(11) if kind == 'pursuit' else (False, True)
+        values = range(2 if choice.get('skill')=='extra' else 1, choice['maximum'] + 1) if kind == 'deal' else range(11) if kind == 'pursuit' else (False, True)
         for value in values:
             yield dict(action='choice', value=value)
         skill = choice.get('skill')
@@ -170,6 +172,8 @@ def choice_moves(core, actor, choice):
             for target in core.active():
                 if target != actor:
                     yield dict(action='choice', effect='redirect', target=target)
+    elif kind=='redeem-ban':
+        for target in choice['targets']:yield dict(action='choice',target=target)
     elif kind == 'scavenge':
         live_ids = {card['id'] for card in cards}
         for other, play in enumerate(core.seat_plays):
@@ -178,15 +182,15 @@ def choice_moves(core, actor, choice):
                 for ids in card_selections(subset, 1, choice['maximum']):
                     yield dict(action='choice', ids=ids)
     else:
-        if kind in ('maximum', 'urgent-max', 'duel'):
+        if kind in ('maximum', 'urgent-max', 'duel','gift-card'):
             low = high = 1
-        elif kind in ('discard', 'give'):
+        elif kind in ('discard', 'give','swap-other'):
             low = high = min(choice['count'], size)
         elif kind == 'split':
             low, high = 1, size - 1
         else:
             low = 0
-            high = 1 if kind in ('retain', 'buy') else choice.get('maximum', size)
+            high = 1 if kind=='retain' else choice.get('maximum', size)
         for ids in card_selections(cards, low, high):
             yield dict(action='choice', ids=ids)
 
@@ -220,7 +224,10 @@ def skill_moves(core, actor, ordinary):
     elif key == 'stash':
         for ids in card_selections(core.zones[actor], 1, len(core.zones[actor])):
             yield dict(action='skill', effect='retrieve', ids=ids)
-    elif key == 'scavenge' and core.last:
+    elif key in ('scavenge','redirect'):
+        for target in targets:
+            if core.hands[target]: yield dict(action='skill',target=target,value=1)
+    elif key in ('coerce','show','encourage'):
         yield dict(action='skill')
     elif key == 'ascend':
         twos = [card for card in hand if card['rank'] == 15]
@@ -239,7 +246,7 @@ def skill_moves(core, actor, ordinary):
     elif key == 'trade':
         for card in hand:
             rank = core.effective_rank(actor, card['rank'])
-            count = 5 if rank in (16, 17) else 4 if rank == core.main else 3 if rank == 15 else 0
+            count = 6 if rank in (16, 17) else 5 if rank == core.main else 4 if rank == 15 else 0
             if count and core.can_draw(core.draw_limit(actor, count)):
                 yield dict(action='skill', ids=[card['id']])
     elif key == 'bond':
@@ -387,7 +394,7 @@ def rule_choice(core, actor, choice, fallback):
         if len(core.hands[actor]) >= 5:
             card = min(cards, key=lambda c: core.card_value(actor, c))
             return dict(action='choice', ids=[card['id']])
-    if kind == 'buy' and cards and core.resources[actor]['money'] >= 4:
+    if kind == 'buy' and cards and core.resources[actor]['money'] >= 1:
         hand = core.hands[actor]
         card = max(cards, key=lambda c: (sum(h['rank'] == c['rank'] for h in hand), core.card_value(actor, c)))
         if any(h['rank'] == card['rank'] for h in hand) or core.card_value(actor, card) >= 15:

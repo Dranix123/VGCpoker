@@ -13,11 +13,16 @@ function table(spectator=false,autoplay=false,extra={},conveyorExtra={}){
  const r={seat:spectator?null:0,players,spectator},g={conveyor:c,phase:'play',finished:[],turn:0,hand:[{id:'own',rank:4,suit:'S'}],scores:[0,0,0,0],log:[],main:3};
  Object.assign(c,conveyorExtra);Object.assign(g,extra);const ctx=context({r,g});return vm.runInContext('conveyorTable(r,g)',ctx);
 }
-test('conveyor creation exposes opt-in DLC, default recycling and skill bans',()=>{
+test('conveyor creation offers RM only, without manual bans or DLC',()=>{
  const html=vm.runInContext('conveyorCreateOptions()',context());
- assert.equal((html.match(/name="skillDlc"/g)||[]).length,5);
+ assert.equal((html.match(/name="skillDlc"/g)||[]).length,0);
  assert.ok(!html.includes('name="recycle"'));
- assert.ok(html.includes('name="disabledSkills"'));
+ assert.ok(!html.includes('name="disabledSkills"'));
+ assert.match(html,/name="disableRmBan" aria-describedby="rm-note">不使用实验性RM禁用技能/);
+ for(const checked of [false,true]){
+  const ctx=context({form:{elements:{firstOutEndsRound:{checked:false},disableRmBan:{checked}}}});
+  assert.equal(vm.runInContext('conveyorFormOptions(form).rmBan',ctx),!checked);
+ }
 });
 test('four visible seats render five independent actor play areas',()=>{
  const html=table();
@@ -102,13 +107,13 @@ test('blood ending uses mandatory hand trimming without the former draw opt-out'
  assert.equal(vm.runInContext('conveyorChoiceProgress(q,7).valid',ctx),false);
  ctx.selected=new Set(['a','b']);assert.equal(vm.runInContext('conveyorChoiceProgress(q,7).valid',ctx),true);
 });
-test('seven marks offers six starting ranks and a suit for each card',()=>{
+test('seven marks offers independent ranks and suits',()=>{
  let html='';const ctx=context({showModal:(_,value)=>html=value});
  ctx.state.features.conveyorSkills.push({id:'seven',name:'七音',text:'储存七枚印记'});
  ctx.state.room={game:{hand:[],conveyor:{skill:'seven',resources:{marks:7}}}};
  vm.runInContext('conveyorUseSkill()',ctx);
- assert.equal((html.match(/name="startRank"/g)||[]).length,6);
- assert.equal((html.match(/name="markSuit\d"/g)||[]).length,7*4);
+ assert.equal((html.match(/name="markRank\d"/g)||[]).length,7*16);
+ assert.equal((html.match(/name="markSuit\d"/g)||[]).length,7*6);
  assert.doesNotMatch(html,/<select/);
 });
 test('waiting room post-render does not require a running game',()=>{
@@ -162,11 +167,11 @@ test('priority countdown occupies its actor area and suspends ordinary turn mark
 test('public player resources include marks and counters for other players',()=>{
  const ctx=context({actor:{skill:'blood',zoneCount:3,resources:{bloodReady:true,blood:4,debt:2,shield:1,ban:2,suits:['S','D']}}});
  const html=vm.runInContext('conveyorResources(actor)',ctx);
- for(const text of ['嗜血 4','奉还 2','免发 1 回合','禁手 2 回合','展示区 3 张','烙印 ♠ ♦'])assert.ok(html.includes(text));
+ for(const text of ['嗜血 4','奉还 2','免抽 · 剩余 1 回合','禁手 · 剩余 2 回合','展示区 3 张','烙印 ♠ ♦'])assert.ok(html.includes(text));
  assert.ok(html.includes('class="red">♦'));
  assert.ok(vm.runInContext("conveyorResources({skill:'money',resources:{money:5}})",ctx).includes('金钱 5'));
  assert.ok(vm.runInContext("conveyorResources({skill:'seven',resources:{marks:3}})",ctx).includes('七音 3/7'));
- assert.ok(vm.runInContext("conveyorResources({skill:'ascend',resources:{boost:2}})",ctx).includes('强化 2 枚 · +3'));
+ assert.ok(vm.runInContext("conveyorResources({skill:'ascend',resources:{boost:2}})",ctx).includes('手牌增加1级'));
 });
 
 test('the fourth use of an urgent card offers only rotation and destruction',async()=>{
@@ -202,7 +207,7 @@ test('trade offers a judgment during the draw phase',()=>{
 test('new public marks and optional skill discards are visible and validated',()=>{
  const ctx=context({actor:{skill:'encourage',resources:{inspire:3,prison:1,skillBan:1}}});
  const html=vm.runInContext('conveyorResources(actor)',ctx);
- assert.ok(html.includes('激励 3'));assert.ok(html.includes('禁锢 1'));assert.ok(html.includes('技能封禁'));
+ assert.ok(html.includes('激励 3'));assert.ok(html.includes('禁锢 1'));assert.ok(html.includes('禁用技能 · 剩余 1 回合'));
  ctx.q={kind:'inspire',maximum:2,title:'激励之力'};
  ctx.selected=new Set(['a','b','c']);assert.equal(vm.runInContext('conveyorChoiceProgress(q,5).valid',ctx),false);
  ctx.selected.clear();assert.equal(vm.runInContext('conveyorChoiceProgress(q,5).valid',ctx),true);
@@ -226,4 +231,62 @@ test('ending single-player practice does not invent a winner or grade reward',()
  const html=table(false,false,{phase:'over',winner:[],finished:[],scores:[0,0,0,0],nextMain:3});
  assert.ok(html.includes('本局结束'));assert.ok(html.includes('等级不变'));
  assert.ok(!html.includes('conveyor-standings'));assert.ok(!html.includes(' 获胜'));
+});
+
+test('a changed suit uses its own color',()=>{
+ const ctx=context();
+ const html=vm.runInContext("seatPlayCards({kind:'单张',cards:[{rank:14,suit:'H'}],ranks:[4],suits:['C']},{})",ctx);
+ assert.match(html,/♥<span style="color:var\(--ink\)">→4♣/);
+});
+test('single source split into three and restore natural ranks',async()=>{
+ let submit;
+ const ctx=context({
+  document:{addEventListener:(event,fn)=>{if(event==='submit')submit=fn;}},
+  HTMLFormElement:class{},FormData:class{get(name){return this.constructor.values[name]}},
+  wildcardMap:{},closeModal(){},selectionUpdate(){},toast:assert.fail
+ });
+ ctx.state.room={game:{main:3,conveyor:{actor:0},hand:[{id:'k',rank:13},{id:'two',rank:15}]}};
+ ctx.selected=new Set(['k','two']);
+ const form=new ctx.HTMLFormElement();form.id='cv-double-form';
+ ctx.FormData.values={sourceCard:'k',size:'3',rank0:'4',rank1:'4',rank2:'4',suit0:'H',suit1:'C',suit2:'S'};
+ const apply=value=>submit({target:form,preventDefault(){},submitter:{value}});
+ await apply('');
+ assert.equal(vm.runInContext('activeSplits().length',ctx),1);
+ assert.equal(vm.runInContext("splitFor('k').ranks.length",ctx),3);
+ await apply('reset');
+ assert.equal(vm.runInContext('activeSplits().length',ctx),0);
+});
+
+test('single skill catalog retains document order and italic origin',()=>{
+ const ctx=context({preparationSeats:()=>''});
+ const html=vm.runInContext("conveyorWaiting({code:'1',seat:0,players:[{name:'自己',id:1}],skills:state.features.conveyorSkills})",ctx);
+ assert.doesNotMatch(html,/skill-switch|skill-group/);
+ assert.ok(html.indexOf('如影随形')<html.indexOf('转换'));
+ assert.match(vm.runInContext("skillDescription(conveyorSkill('balance'))",ctx),/<em class="skill-origin">来自Fieldlark Tabletop™ 414传送带<\/em>/);
+});
+test('hand levels combine effects, immunity, duration and balance per identity',()=>{
+ const actor={id:0,skill:'chase_force',count:6,resources:{lower:2}},actors=[actor,{id:1,skill:'equilibrium',count:4,resources:{}}];
+ const ctx=context({actor,actors});
+ const render=()=>vm.runInContext("conveyorResources(actor,'A',actors)",ctx);
+ assert.match(render(),/手牌减少4级/);
+ assert.match(render(),/手牌减少1级 · 烙印 · 剩余 2 回合/);
+ actor.resources.chase=4;
+ assert.match(render(),/合计：手牌级数不变/);
+ actor.resources.flash=3;
+ assert.match(render(),/手牌增加3级/);
+ actor.resources.skillBan=1;
+ assert.match(render(),/合计：手牌级数不变/);
+ actor.skill='anchor';
+ assert.match(render(),/手牌增加3级/);
+});
+
+test('each status shows its own expiry and clears independently',()=>{
+ const actor={skill:'show',resources:{party:3,partyMode:'rank',lower:2,ban:1,skillBan:4,reveal:2,shield:3,flash:3}};
+ const ctx=context({actor});
+ const render=()=>vm.runInContext('conveyorResources(actor)',ctx);
+ const html=render();
+ for(const text of ['手牌增加3级 · 派对 · 剩余 3 回合','手牌减少1级 · 烙印 · 剩余 2 回合','禁手 · 剩余 1 回合','禁用技能 · 剩余 4 回合','免抽 · 剩余 3 回合','强制明牌 · 剩余 2 回合','演出 · 至下次出牌'])assert.ok(html.includes(text),text);
+ actor.resources.ban=0;
+ assert.doesNotMatch(render(),/禁手/);
+ assert.match(render(),/禁用技能 · 剩余 4 回合/);
 });

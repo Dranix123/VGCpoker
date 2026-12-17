@@ -3,6 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync('public/app.js','utf8');
 function flow(screen,counts={}){
   const context={screen,state:{matchCounts:counts}};vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('const names ='),source.indexOf('const ranks =')),context);
   return vm.runInContext(source.slice(source.indexOf('function flowScreen(){'),source.indexOf('function settingsScreen(){'))+'\nflowScreen();',context);
 }
 test('single and multiplayer flows expose an unlabeled room-number entrance',()=>{
@@ -31,11 +32,11 @@ test('conveyor settlement sends the room to preparation before the next game',()
   const context={r,state:{user:{id:1}}};vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf('function roundActions('),source.indexOf('function settlement(')),context);
   const host=vm.runInContext('roundActions(r)',context);
-  assert.match(host,/data-action="prepare-next"[^>]*>准备下一局/);
+  assert.match(host,/data-action="prepare-next"[^>]*>继续 · 选择下一局技能/);
   assert.doesNotMatch(host,/data-action="start"/);
   context.state.user.id=2;
   const guest=vm.runInContext('roundActions(r)',context);
-  assert.match(guest,/等待房主返回准备室/);
+  assert.match(guest,/已留在房间，等待房主继续/);
   assert.doesNotMatch(guest,/data-action="prepare-next"|data-action="start"/);
 });
 test('trio shows a personal grade at every seat and in settlement',()=>{
@@ -185,4 +186,26 @@ test('seat reveal previews use only visible hands and keep both twin identities 
  assert.match(html,/手牌 A[\s\S]*3♥→9[\s\S]*手牌 B[\s\S]*9♠/);
  assert.doesNotMatch(html,/A♠/);
  assert.match(ctx.seatRevealedHand({...room,replay:true},game,1),/id="replay-revealed-1"/);
+});
+
+test('S1 menus share the same mode order and standard version',()=>{
+ for(const screen of ['single','create']){
+  const html=flow(screen);
+  assert.deepEqual([...html.matchAll(/<h2>([^<]+)<\/h2>/g)].map(m=>m[1]),['Fieldlark414标准','Fieldlark414传送带','Fieldlark414三人','经典414','经典斗地主']);
+  assert.match(html,/四人 \/ 110张 \/ 1\.0/);
+ }
+});
+
+test('传送带准备座位显示初始和续局等级，空位无等级',()=>{
+  const ctx={state:{},playerAvatar:p=>p.name,esc:String,r:{mode:'conveyor',spectator:true,players:[{name:'甲'},{name:'乙',bot:true}]}};
+  vm.runInNewContext(source.match(/const ranks = [^;]+;/)[0]+source.slice(source.indexOf('function preparationSeats('),source.indexOf('const avatarInitial=')),ctx);
+  const grades=()=>ctx.preparationSeats(ctx.r).match(/等级 [^<]+/g);
+  assert.deepEqual(grades(),['等级 3','等级 3']);
+  for(const mode of ['standard','trio','basic','landlord']){
+    ctx.r.mode=mode;
+    assert.deepEqual(grades(),mode==='landlord'?null:['等级 3','等级 3']);
+  }
+  ctx.r.mode='conveyor';
+  ctx.r.seatGrades=[11,14];
+  assert.deepEqual(grades(),['等级 J','等级 A']);
 });

@@ -263,6 +263,7 @@ class Game:
         self.priority = None
         self.priority_declined = {}
         self.round_complete = False
+        self.advanced_from_ace = False
         self.captured = []
         self.tribute = None
         captured = (previous or {}).get('captured', []) if mode in ('basic', 'standard') and self.options.get('tribute') is True and not self.options.get('_alternate') else []
@@ -287,7 +288,6 @@ class Game:
 
     def announce(self, text):
         self.log.append(text)
-        self.log = self.log[-45:]
         self.ai_current_round.append(text)
 
     def can_reveal(self, seat):
@@ -354,6 +354,10 @@ class Game:
 
     def announce_free_lead(self, seat):
         if self.play_number and self.ai_current_round:
+            if not hasattr(self, '_log_rounds'): self._log_rounds = []
+            self._log_rounds.append(len(self.log) - sum(self._log_rounds))
+            if len(self._log_rounds) >= 10:
+                self.log = self.log[self._log_rounds.pop(0):]
             self.ai_recent_rounds.append(self.ai_current_round)
             if len(self.ai_recent_rounds) > 3:
                 self.ai_older_rounds.append(json.dumps(self.ai_recent_rounds.pop(0), ensure_ascii=False))
@@ -388,9 +392,9 @@ class Game:
     def priority_paused(self):
         return bool(self.priority and self.solo() and any(seat != self.turn and not self.players[seat].get('autoplay') for seat in self.priority['pending']))
 
-    def forced_pass(self):
-        if self.phase != 'play' or self.mode == 'landlord' or self.priority_paused(): return False
-        if not self.last or self.last.get('special') in (None, 'play') or self.turn == self.last_seat: return False
+    def forced_pass(self, ordinary=False):
+        if self.phase != 'play' or self.priority_paused() or not self.last or self.turn == self.last_seat: return False
+        if not ordinary and (self.mode == 'landlord' or self.last.get('special') in (None, 'play')): return False
         return not self.candidates(self.turn)
 
     def open_priority(self):
@@ -632,7 +636,7 @@ class Game:
         if special:
             if self.mode == 'landlord' or not old: raise RuleError('当前不能使用此特殊出法。')
             if self.mode == 'basic' and action not in ('cross', 'hook'): raise RuleError('基础版仅支持叉、勾。')
-            if (any(c['rank'] in (16, 17) or c.get('printedRank') in (16, 17) for c in cards + old.get('cards', []))
+            if action != 'press' and (any(c['rank'] in (16, 17) or c.get('printedRank') in (16, 17) for c in cards + old.get('cards', []))
                     or any(r in (16, 17) for r in old['ranks'])):
                 raise RuleError('王不能参与特殊管牌。')
             rank = old['ranks'][0]
@@ -649,7 +653,7 @@ class Game:
                 ok = old.get('baseKind', old['kind']) == '对子' and chain in ('play', 'hui') and len(cards) == 1 and matched
                 direct = rank in (15, self.main)
             elif action == 'press':
-                ok = chain == 'dot' and len(cards) == 1 and cards[0]['rank'] in (15, self.main)
+                ok = chain == 'dot' and len(cards) == 1 and cards[0]['rank'] in (15, 16, 17, self.main)
                 direct = True
             elif action == 'dead':
                 ok = old.get('baseKind', old['kind']) == '对子' and chain in ('play', 'hui') and len(cards) == 3 and matched
@@ -690,7 +694,9 @@ class Game:
         if not self.hands[seat] and seat not in self.finished:
             self.finished.append(seat)
             place = len(self.finished) - len(self.urgent_last)
-            if self.mode == 'trio' and place <= 2: self.scores[seat] += 3 - place
+            if self.mode == 'trio' and place <= 2:
+                self.advanced_from_ace |= self.scores[seat] == 11
+                self.scores[seat] = min(11, self.scores[seat] + 3 - place)
             self.announce(self.players[seat]['name'] + '完成出牌，第%d名。' % place)
         # A lone urgent card is an automatic last place and removed from active play.
         urgent_last = [s for s, hand in enumerate(self.hands) if s not in self.finished and len(hand) == 1 and hand[0]['rank'] == 18]
@@ -709,18 +715,21 @@ class Game:
                 self.finished = order
                 if self.mode == 'trio':
                     self.winner = order[:1]
-                    self.next_main = RANKS[self.scores[order[0]] % len(RANKS)]
+                    self.round_complete = self.advanced_from_ace
+                    self.next_main = 3 if self.round_complete else RANKS[self.scores[order[0]]]
                 else:
                     # The first finisher's team wins; its partner determines how many are caught.
                     winning_team = order[0] % 2
                     partner = (order[0] + 2) % len(self.players)
                     caught = len(self.players) - order.index(partner) - 1
                     self.captured = order[order.index(partner) + 1:]
+                    self.round_complete = self.scores[winning_team] == 11 and caught > 0
                     self.scores[winning_team] = min(11, self.scores[winning_team] + caught)
                     self.winner = [s for s in range(len(self.players)) if s % 2 == winning_team]
                     score = self.scores[winning_team]
-                    self.round_complete = self.main == 14
                     self.next_main = 3 if self.round_complete else RANKS[score]
+                if self.round_complete:
+                    self.scores = [0] * len(self.scores)
                 self.phase = 'over'
         if self.phase == 'over': self.announce('本局结束。')
 
