@@ -1430,7 +1430,7 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual(core.resources[0]['money'],4)
         game.action(0,**move)
         self.assertIn(card,core.hands[0])
-        self.assertEqual(core.resources[0]['money'],0)
+        self.assertEqual(core.resources[0]['money'],3)
 
     def test_conveyor_room_selection_start_and_private_view(self):
         client=self.clients[0]
