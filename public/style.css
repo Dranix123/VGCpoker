@@ -366,8 +366,6 @@ footer{gap:24px}
 .audio-controls label>span{display:flex;justify-content:space-between;font-size:15px}
 .audio-controls output{color:var(--muted);font:13px ui-monospace,monospace}
 .audio-controls input{width:100%;accent-color:var(--ink);cursor:pointer}
-.party-setting{display:flex;align-items:center;gap:8px;margin:18px 0 8px;min-height:32px;cursor:pointer}
-.party-setting input{width:18px;height:18px;accent-color:var(--ink)}
 .party-burst{position:fixed;z-index:9;overflow:hidden;pointer-events:none;border-radius:16px}
 .party-burst i{position:absolute;left:50%;top:50%;width:7px;height:11px;border-radius:1px}
 .party-burst i:nth-child(3n){width:7px;height:7px;border-radius:50%}
@@ -1106,3 +1104,10 @@ footer{gap:24px}
 .room-options .rm-option small{display:block;margin:5px 0 0 24px;color:var(--muted);font-size:12px;line-height:1.6}
 .skill-origin{display:block;font-style:italic;color:var(--muted);font-size:13px;line-height:1.6;margin-bottom:10px}
 .mode-card h2{overflow-wrap:anywhere}
+
+.admin-skills{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;padding:8px 0}
+.admin-skills label{cursor:pointer;padding:6px}
+.admin-skills input{accent-color:#b32626}
+.admin-skills label:has(:checked),.skill-description .skill-repair{color:#b32626;font-weight:700}
+.skill-description .skill-repair{display:block;font-size:1rem;margin-bottom:8px}
+.score-sheet .round-actions{flex-wrap:wrap}

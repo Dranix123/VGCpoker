@@ -51,10 +51,16 @@ def initialize():
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, salt TEXT NOT NULL, password TEXT NOT NULL, points INTEGER NOT NULL DEFAULT 1000, wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS daily_checkins(user_id INTEGER PRIMARY KEY REFERENCES users(id), day TEXT NOT NULL, streak INTEGER NOT NULL, reward INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS title_grants(user_id INTEGER REFERENCES users(id), title TEXT NOT NULL, PRIMARY KEY(user_id,title));
+        CREATE TABLE IF NOT EXISTS disabled_skills(skill TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS results(id TEXT PRIMARY KEY, room TEXT NOT NULL, mode TEXT NOT NULL, outcome TEXT NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS rating_events(result_id TEXT NOT NULL REFERENCES results(id), user_id INTEGER NOT NULL REFERENCES users(id), delta INTEGER NOT NULL, PRIMARY KEY(result_id,user_id));
         ''')
+        if 'title' not in {row[1] for row in c.execute('PRAGMA table_info(users)')}:
+            c.execute("ALTER TABLE users ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+        DISABLED.clear()
+        DISABLED.update(row[0] for row in c.execute('SELECT skill FROM disabled_skills'))
         initialize_access(c)
         c.execute('DELETE FROM sessions WHERE expires < ?', (int(time.time()),))
     STATS.initialize()
@@ -85,11 +91,37 @@ def daily_checkin(uid):
         return dict(checked=True, streak=streak, reward=reward)
 
 
-def rank(points):
-    return next(name for limit, name in ((800, '纸牌学徒'), (1100, '墨线新秀'), (1400, '银笔高手'), (1800, '黑金大师'), (2400, '牌桌宗师'), (10**9, '无冕传奇')) if points < limit)
+DISABLED = set()
+TITLES = [(0, '墨线新秀'), (1100, '银笔高手'), (1400, '黑金大师'), (1800, '牌桌宗师'), (2400, '无冕传奇')]
 
-def user_view(row):
-    return {'id': row['id'], 'name': row['username'], 'points': row['points'], 'rank': rank(row['points']), 'wins': row['wins'], 'games': row['games']}
+def rank(points):
+    return next(name for minimum,name in reversed(TITLES) if points >= minimum or not minimum)
+
+def user_view(row, private=False):
+    titles = [name for minimum,name in TITLES if not minimum or row['points'] >= minimum]
+    selected = row['title'] if 'title' in row.keys() else ''
+    if private or selected:
+        with db() as c:
+            titles.extend(t for t, in c.execute('SELECT title FROM title_grants WHERE user_id=?', (row['id'],)) if t not in titles)
+    selected = selected if selected in titles else ''
+    data = dict(id=row['id'], name=row['username'], points=row['points'], rank=selected or rank(row['points']), wins=row['wins'], games=row['games'])
+    if private: data.update(titles=titles, title=selected, autoTitle=rank(row['points']))
+    return data
+
+def skill_admin(user):
+    return user['id'] == 8 or bool(user['can_playtest'])
+
+def skill_catalog(options):
+    return [dict(s, disabled=s['id'] in DISABLED) for s in conveyor_skills(options)]
+
+def selectable(options):
+    return [s['id'] for s in conveyor_skills(options) if s['id'] not in DISABLED]
+
+def clear_disabled(room):
+    if room.get('game') and room['game'].phase != 'over': return
+    for p in room['players']:
+        for field in ('skill','botSkill'):
+            if p.get(field) in DISABLED: p.pop(field, None)
 
 def persist_result(room, reason='normal'):
     g = room['game']
@@ -385,7 +417,7 @@ def room_view(room, uid):
     grades = [3 + score for score in previous.scores] if previous and not previous.round_complete else []
     return {'seatGrades': grades, 'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
             'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [{k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')} for p in room['players']],
-            'skills': conveyor_skills(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
+            'skills': skill_catalog(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
             'audioEvent': {'id':room['audioEvent']['id'], 'items':[{k:v for k,v in item.items() if k != 'recipient'} for item in room['audioEvent']['items'] if 'recipient' not in item or item['recipient'] == uid]} if room.get('audioEvent') and not spectator else None, 'audioWaiting': audio_waiting(room) if not spectator else False, 'bubbles': {str(i): room['bubbles'][p['id']]['text'] for i, p in enumerate(room['players']) if room.get('bubbles', {}).get(p['id'], {}).get('expires', 0) > time.time()}, 'game': game, 'revision': room['revision']}
 
 def validate_endpoint(endpoint):
@@ -566,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
                 user = self.session()
                 if path == '/api/health': return self.respond({'ok': True, 'port': self.server.server_port})
                 if path == '/api/state':
-                    if not user: return self.respond({'user': None, 'room': None, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': list(SKILLS.values()), 'chatPhrases': CHAT_PHRASES}})
+                    if not user: return self.respond({'user': None, 'room': None, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES}})
                     if self.headers.get('X-Poker-Audio') != '0': STATS.activity(user['id'])
                     room = room_of(user['id'])
                     if room:
@@ -580,7 +612,7 @@ class Handler(BaseHTTPRequestHandler):
                         if not room: WATCHING.pop(user['id'], None)
                     with db() as c:
                         checkin = checkin_status(c.execute('SELECT * FROM daily_checkins WHERE user_id=?', (user['id'],)).fetchone(), checkin_day())
-                    return self.respond({'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': list(SKILLS.values()), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest'])}, 'user': user_view(user), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
+                    return self.respond({'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
                 if not user: return self.respond({'error': '请先登录。'}, 401)
                 if path == '/api/leaderboard':
                     target = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('roomPlayer')
@@ -592,7 +624,7 @@ class Handler(BaseHTTPRequestHandler):
                                 if room and not room['options'].get('allowSpectators'): room = None
                             if not room or not any(str(p['id']) == target[0] and not p.get('bot') for p in room['players']):
                                 return self.respond({'error': '玩家已离桌。'}, 404)
-                            users = c.execute('SELECT id, username, points, wins, games FROM users WHERE id=?', (target[0],)).fetchall()
+                            users = c.execute('SELECT id, username, points, wins, games, title FROM users WHERE id=?', (target[0],)).fetchall()
                         else:
                             users = c.execute('SELECT * FROM users ORDER BY points DESC, wins DESC LIMIT 50').fetchall()
                     return self.respond({'players': [user_view(u) for u in users]})
@@ -697,11 +729,26 @@ class Handler(BaseHTTPRequestHandler):
                     r.pop('modelSessions', None)
                     r['revision'] += 1
             return self.respond({'ok': True})
+        if path == '/api/skill-status':
+            if not skill_admin(user): raise RuleError('需要管理员权限。')
+            key, disabled = b.get('skill'), b.get('disabled')
+            if not isinstance(key,str) or key not in SKILLS or type(disabled) is not bool: raise RuleError('无效的技能设置。')
+            with db() as c:
+                c.execute('INSERT OR IGNORE INTO disabled_skills VALUES (?)' if disabled else 'DELETE FROM disabled_skills WHERE skill=?', (key,))
+            (DISABLED.add if disabled else DISABLED.discard)(key)
+            for r in ROOMS.values():
+                if r['mode'] != 'conveyor': continue
+                if not r.get('game') or r['game'].phase == 'over':
+                    clear_disabled(r)
+                    r['revision'] += 1
+            return self.respond({'ok':True})
         if path == '/api/account':
             current = b.get('currentPassword', '')
             if not isinstance(current, str) or not secrets.compare_digest(user['password'], hashlib.pbkdf2_hmac('sha256', current.encode(), bytes.fromhex(user['salt']), 600000).hex()): raise RuleError('当前密码不正确。')
             name, password = b.get('name', user['username']), b.get('newPassword', '')
             if not isinstance(name, str) or not isinstance(password, str): raise RuleError('账号信息格式无效。')
+            title = b.get('title', user['title'])
+            if title != '' and title not in user_view(user, True)['titles']: raise RuleError('尚未获得该称号。')
             name = name.strip()
             if not 2 <= len(name) <= 18 or any(ord(c) < 32 for c in name): raise RuleError('昵称为2–18个字符，不含控制字符。')
             if password and not 8 <= len(password) <= 128: raise RuleError('新密码为8–128个字符。')
@@ -710,7 +757,7 @@ class Handler(BaseHTTPRequestHandler):
                 salt = secrets.token_hex(16)
                 hashed = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000).hex()
             with db() as c:
-                try: c.execute('UPDATE users SET username=?,salt=?,password=? WHERE id=?', (name, salt, hashed, uid))
+                try: c.execute('UPDATE users SET username=?,salt=?,password=?,title=? WHERE id=?', (name, salt, hashed, title, uid))
                 except sqlite3.IntegrityError: raise RuleError('这个昵称已被注册。')
                 if password:
                     cookie = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
@@ -804,7 +851,7 @@ class Handler(BaseHTTPRequestHandler):
                 event = room.get('audioEvent')
                 if event and uid not in event['acknowledged']: event['acknowledged'].append(uid)
                 return self.respond({'ok': True, 'room': room_view(room, uid)})
-            if uid in room.get('finishedWatch', ()) and can_watch_finished(room.get('game'), seat) and path not in ('/api/leave', '/api/audio-ack'):
+            if uid in room.get('finishedWatch', ()) and can_watch_finished(room.get('game'), seat) and path not in ('/api/leave', '/api/audio-ack', '/api/chat'):
                 raise RuleError('观战中，请先回到玩家视角。')
             if path == '/api/play-preview':
                 g = room['game']
@@ -826,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/skill':
                 if room['mode'] != 'conveyor' or room.get('game') and room['game'].phase != 'over': raise RuleError('请在开局前选择技能。')
                 key = b.get('skill')
-                available_keys = [s['id'] for s in conveyor_skills(room['options'])]
+                available_keys = selectable(room['options'])
                 target = b.get('botSeat')
                 if 'botSeat' in b:
                     if not host or type(target) is not int or not 0 <= target < len(room['players']) or not room['players'][target].get('bot'):
@@ -895,6 +942,7 @@ class Handler(BaseHTTPRequestHandler):
                 game = room.get('game')
                 if room['mode'] != 'conveyor' or not game or game.phase != 'over' or b.get('matchId') != room.get('matchId'):
                     raise RuleError('本局结算后才能准备下一局。')
+                clear_disabled(room)
                 room['preparingNext'] = True  # Keep the settled game for the next deal's grades and opener.
                 room.pop('audioEvent', None); room.pop('audioQueue', None)
             elif path == '/api/start':
@@ -910,7 +958,9 @@ class Handler(BaseHTTPRequestHandler):
                 previous = {'first': next((s for s in prev.finished if s not in getattr(prev, 'urgent_last', [])), 0), 'main': prev.next_main, 'scores': prev.scores, 'captured': prev.captured} if prev and prev.mode != 'landlord' else None
                 if prev and prev.round_complete: previous = {'first': None, 'main': 3, 'scores': [0] * len(prev.scores), 'captured': []}
                 if room['mode'] == 'conveyor':
-                    choices = [s['id'] for s in conveyor_skills(room['options'])]
+                    clear_disabled(room)
+                    choices = selectable(room['options'])
+                    if not choices: raise RuleError('暂无可用技能。')
                     if any(p.get('skill') not in choices for p in room['players'] if not p.get('bot')): raise RuleError('请等待所有玩家选择技能。')
                     for p in room['players']:
                         if p.get('bot'):
@@ -991,10 +1041,20 @@ if __name__ == '__main__':
     import argparse
 
     parser = argparse.ArgumentParser(description='VGC game server')
-    parser.add_argument('command', nargs='?', choices=('grant-playtest', 'revoke-playtest'))
+    parser.add_argument('command', nargs='?', choices=('grant-playtest', 'revoke-playtest', 'grant-title'))
     parser.add_argument('accounts', nargs='*')
     args = parser.parse_args()
-    if args.command:
+    if args.command == 'grant-title':
+        if len(args.accounts)!=2 or not args.accounts[0].isdigit() or not args.accounts[1].strip():
+            parser.error('请提供玩家 ID 和称号。')
+        uid, title = int(args.accounts[0]), args.accounts[1].strip()
+        initialize()
+        with db() as connection:
+            if not connection.execute('SELECT 1 FROM users WHERE id=?',(uid,)).fetchone():
+                parser.error('该玩家不存在。')
+            connection.execute('INSERT OR IGNORE INTO title_grants VALUES (?,?)',(uid,title))
+        print('已发放称号', title, '玩家 ID', uid)
+    elif args.command:
         if not args.accounts:
             parser.error('请指定至少一个已注册账号。')
         try:

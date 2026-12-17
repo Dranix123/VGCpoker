@@ -167,7 +167,7 @@ test('priority countdown occupies its actor area and suspends ordinary turn mark
 test('public player resources include marks and counters for other players',()=>{
  const ctx=context({actor:{skill:'blood',zoneCount:3,resources:{bloodReady:true,blood:4,debt:2,shield:1,ban:2,suits:['S','D']}}});
  const html=vm.runInContext('conveyorResources(actor)',ctx);
- for(const text of ['嗜血 4','奉还 2','免抽 · 剩余 1 回合','禁手 · 剩余 2 回合','展示区 3 张','烙印 ♠ ♦'])assert.ok(html.includes(text));
+ for(const text of ['嗜血 4','奉还 2','免抽（急牌）剩余1回合','禁手剩余2回合','展示区 3 张','烙印 ♠ ♦'])assert.ok(html.includes(text));
  assert.ok(html.includes('class="red">♦'));
  assert.ok(vm.runInContext("conveyorResources({skill:'money',resources:{money:5}})",ctx).includes('金钱 5'));
  assert.ok(vm.runInContext("conveyorResources({skill:'seven',resources:{marks:3}})",ctx).includes('七音 3/7'));
@@ -207,7 +207,7 @@ test('trade offers a judgment during the draw phase',()=>{
 test('new public marks and optional skill discards are visible and validated',()=>{
  const ctx=context({actor:{skill:'encourage',resources:{inspire:3,prison:1,skillBan:1}}});
  const html=vm.runInContext('conveyorResources(actor)',ctx);
- assert.ok(html.includes('激励 3'));assert.ok(html.includes('禁锢 1'));assert.ok(html.includes('禁用技能 · 剩余 1 回合'));
+ assert.ok(html.includes('激励 3'));assert.ok(html.includes('禁锢 1'));assert.ok(html.includes('禁用技能剩余1回合'));
  ctx.q={kind:'inspire',maximum:2,title:'激励之力'};
  ctx.selected=new Set(['a','b','c']);assert.equal(vm.runInContext('conveyorChoiceProgress(q,5).valid',ctx),false);
  ctx.selected.clear();assert.equal(vm.runInContext('conveyorChoiceProgress(q,5).valid',ctx),true);
@@ -268,25 +268,39 @@ test('hand levels combine effects, immunity, duration and balance per identity',
  const actor={id:0,skill:'chase_force',count:6,resources:{lower:2}},actors=[actor,{id:1,skill:'equilibrium',count:4,resources:{}}];
  const ctx=context({actor,actors});
  const render=()=>vm.runInContext("conveyorResources(actor,'A',actors)",ctx);
- assert.match(render(),/手牌减少4级/);
- assert.match(render(),/手牌减少1级 · 烙印 · 剩余 2 回合/);
+ assert.match(render(),/手牌减少2级（平衡）/);
+ assert.match(render(),/手牌减少1级（烙印）剩余2回合/);
  actor.resources.chase=4;
- assert.match(render(),/合计：手牌级数不变/);
+ assert.match(render(),/手牌减少1级（烙印）/);
  actor.resources.flash=3;
  assert.match(render(),/手牌增加3级/);
  actor.resources.skillBan=1;
- assert.match(render(),/合计：手牌级数不变/);
+ assert.match(render(),/手牌减少1级（烙印）/);
  actor.skill='anchor';
  assert.match(render(),/手牌增加3级/);
 });
 
 test('each status shows its own expiry and clears independently',()=>{
- const actor={skill:'show',resources:{party:3,partyMode:'rank',lower:2,ban:1,skillBan:4,reveal:2,shield:3,flash:3}};
+ const actor={skill:'show',resources:{party:3,partyMode:'rank',lower:2,ban:1,skillBan:4,reveal:2,shield:3,flash:3,sources:{ban:[["死斗",1]],skillBan:[["阴影",1],["施压",3]]}}};
  const ctx=context({actor});
  const render=()=>vm.runInContext('conveyorResources(actor)',ctx);
  const html=render();
- for(const text of ['手牌增加3级 · 派对 · 剩余 3 回合','手牌减少1级 · 烙印 · 剩余 2 回合','禁手 · 剩余 1 回合','禁用技能 · 剩余 4 回合','免抽 · 剩余 3 回合','强制明牌 · 剩余 2 回合','演出 · 至下次出牌'])assert.ok(html.includes(text),text);
+ for(const text of ['禁用技能（阴影）剩余1回合','手牌增加3级（狂欢）剩余3回合','手牌减少1级（烙印）剩余2回合','禁手（死斗）剩余1回合','禁用技能（施压）剩余3回合','免抽（急牌）剩余3回合','强制明牌（阴影）剩余2回合','（演出）至下次出牌'])assert.ok(html.includes(text),text);
  actor.resources.ban=0;
  assert.doesNotMatch(render(),/禁手/);
- assert.match(render(),/禁用技能 · 剩余 4 回合/);
+ assert.match(render(),/禁用技能（施压）剩余3回合/);
+});
+
+test('disabled skill remains readable and unavailable to humans and bots',()=>{
+ const handlers={};
+ const ctx=context({preparationSeats:()=>'',document:{addEventListener:(event,fn)=>handlers[event]=fn},showModal:(_,html)=>ctx.detail=html});
+ const skills=ctx.state.features.conveyorSkills;
+ skills[0].disabled=true;
+ ctx.state.room={host:1,seat:0,players:[{id:1,name:'甲'},{bot:true,name:'乙'}],skills};
+ const html=vm.runInContext('conveyorWaiting(state.room)',ctx);
+ assert.match(html,/已禁用/);
+ assert.match(html,/option disabled value="twins"/);
+ handlers.click({target:{closest:()=>({dataset:{action:'cv-skill-info',skill:'twins'}})}});
+ assert.match(ctx.detail,/该技能已被禁用，正在修复中/);
+ assert.doesNotMatch(ctx.detail,/cv-skill-select/);
 });

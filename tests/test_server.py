@@ -51,6 +51,47 @@ class ServerIntegration(unittest.TestCase):
     def setUp(self):
         server.ROOMS.clear();server.WATCHING.clear()
 
+    def test_title_selection_and_grants(self):
+        client=self.clients[0]
+        uid=self.users[0]['id']
+        def choose(title):
+            return self.request(client,'account',dict(currentPassword='testpass123',title=title))[0]
+        with server.db() as db:
+            old=db.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+            db.execute('UPDATE users SET points=2500 WHERE id=?',(uid,))
+        try:
+            self.assertEqual(len(self.request(client,'state')[1]['user']['titles']),5)
+            self.assertEqual(choose('墨线新秀'),200)
+            self.assertEqual(self.request(client,'state')[1]['user']['rank'],'墨线新秀')
+            self.assertEqual(choose('纪念'),400)
+            with server.db() as db: db.execute('INSERT INTO title_grants VALUES (?,?)',(uid,'纪念'))
+            self.assertEqual(choose('纪念'),200)
+        finally:
+            with server.db() as db:
+                db.execute('DELETE FROM title_grants WHERE user_id=?',(uid,))
+                db.execute("UPDATE users SET points=?,title='' WHERE id=?",(old,uid))
+
+    def test_admin_skill_toggle(self):
+        client,guest=self.clients[:2]
+        uid=self.users[0]['id']
+        def toggle(disabled):
+            return self.request(client,'skill-status',dict(skill='anchor',disabled=disabled))[0]
+        self.assertEqual(toggle(True),400)
+        with server.db() as db: db.execute('INSERT INTO playtest_access(user_id) VALUES (?)',(uid,))
+        try:
+            self.request(guest,'create',dict(mode='conveyor'))
+            self.assertEqual(self.request(guest,'skill',dict(skill='anchor'))[0],200)
+            self.assertEqual(toggle(True),200)
+            room=self.request(guest,'state')[1]['room']
+            self.assertIsNone(room['players'][0]['skill'])
+            self.assertTrue(next(s for s in room['skills'] if s['id']=='anchor')['disabled'])
+            self.assertEqual(self.request(guest,'skill',dict(skill='anchor'))[0],400)
+            self.assertEqual(toggle(False),200)
+            self.assertEqual(self.request(guest,'skill',dict(skill='anchor'))[0],200)
+        finally:
+            toggle(False)
+            with server.db() as db: db.execute('DELETE FROM playtest_access WHERE user_id=?',(uid,))
+
     def test_checkin_once_daily_doubles_from_day_seven_and_resets_after_gap(self):
         local_day = date(2026,11,26)
         client = self.clients[0]
@@ -86,7 +127,8 @@ class ServerIntegration(unittest.TestCase):
         for client in (host, peer, viewer):
             status, data = self.request(client, path)
             self.assertEqual(status, 200)
-            self.assertEqual(data['players'], [self.request(peer, 'state')[1]['user']])
+            profile = self.request(peer, 'state')[1]['user']
+            self.assertEqual(data['players'], [{k:v for k,v in profile.items() if k not in ('title','titles','autoTitle')}])
         self.assertEqual(self.request(outsider, path)[0], 404)
         self.assertEqual(self.request(host, 'leaderboard?roomPlayer=' + str(self.users[3]['id']))[0], 404)
 
@@ -972,6 +1014,7 @@ class ServerIntegration(unittest.TestCase):
         watching=data['room']
         self.assertTrue(watching['spectator'])
         self.assertTrue(watching['finishedWatch'])
+        self.assertEqual(self.request(first,'chat',{'text':'悲'})[0],200)
         self.assertEqual(watching['viewSeat'],0)
         self.assertEqual(watching['game']['publicHands'],g.public_hands())
         self.assertEqual(self.request(first,'action',{'action':'pass','revision':room['revision']})[0],400)
