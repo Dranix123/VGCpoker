@@ -45,6 +45,16 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(len(ids),len(set(ids)), 'duplicate physical card')
         self.assertEqual(set(ids),set(c.all_cards),'lost physical card')
 
+    def test_timed_status_sources(self):
+        c=self.game('money','blood','show','party').core
+        c.disable_skill(0,1,source='阴影')
+        c.disable_skill(0,3,source='施压')
+        r=c.resources[0]
+        self.assertEqual(r['sources']['skillBan'],[['阴影',1],['施压',3]])
+        c.tick_effects(0,{'skillBan'})
+        self.assertEqual(r['sources']['skillBan'],[['施压',3]])
+        self.assertEqual(r['skillBan'],3)
+
     def test_rm_releases_exactly_one_oldest_batch(self):
         from conveyor_skills import rotate_rm
         keys=list(SKILLS)
