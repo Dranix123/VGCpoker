@@ -1111,3 +1111,62 @@ footer{gap:24px}
 .admin-skills label:has(:checked),.skill-description .skill-repair{color:#b32626;font-weight:700}
 .skill-description .skill-repair{display:block;font-size:1rem;margin-bottom:8px}
 .score-sheet .round-actions{flex-wrap:wrap}
+
+/* Mark the turn before selection and emphasize the enabled action. */
+#view button[data-action="play"][data-ready="select"]{opacity:.85;outline:2px solid #f3b541;outline-offset:2px}
+#view button[data-action="play"]:enabled{background:#ffce58;color:#302000;border-color:#805000;font-weight:800;box-shadow:0 0 0 3px #ffce584d,0 3px 9px #39280033}
+#view button[data-action="play"]:enabled:hover{background:#ffde89}
+
+.title-badge{font-weight:800}
+.shop-page{max-width:1000px;margin:auto;padding-bottom:36px}
+.shop-page .flow-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.shop-page p,.shop-item small{font-size:13px;color:#625f58}
+.shop-page h2{font-size:18px;margin:24px 0 12px}
+.shop-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:14px}
+.shop-item{background:var(--panel);border:1px solid #c5bead;border-radius:5px;padding:12px;display:grid;gap:8px;text-align:center}
+.shop-item>div:last-child{display:flex;align-items:center;justify-content:center;gap:14px}
+.shop-art{display:grid;place-items:center;height:85px;background:radial-gradient(ellipse,#36534c,#172a29);color:#ffdc7a;font-size:40px;border-radius:4px}
+.shop-item:nth-child(2) .shop-art{color:#91ecff;background:radial-gradient(ellipse,#275875,#102432)}
+[data-group="titles"] .shop-art{height:54px;font-size:30px;background:#eae3d4;color:#453925}
+[data-group="titles"]:nth-child(2n) .shop-art{background:#302e29;color:#f5ce74}
+.shop-fx{position:fixed;z-index:11;overflow:hidden;pointer-events:none;display:grid;place-items:center}
+.shop-fx i{position:absolute;color:#ffe075;text-shadow:0 0 7px #ffae24;font-style:normal;opacity:0}
+@media(max-width:600px){.shop-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.shop-item{padding:7px}.shop-item>div:last-child{gap:5px}.shop-item .secondary{padding:8px}}
+
+#view .board.party-table{
+ background:radial-gradient(ellipse at center,#112b42c9 0%,#19234460 52%,transparent 83%),
+ conic-gradient(from 30deg,#872e68,#a44a22,#5c7528,#117274,#295d93,#69398c,#872e68);
+ box-shadow:inset 0 0 0 3px #ffffff42,inset 0 0 32px #160d374d;
+}
+
+.shop-item[data-state="equipped"]{background:#ff962f;color:#301704;border-color:#b95100}
+.shop-item[data-state="owned"]{background:#fff;color:#292722;border-color:#c5bead}
+.shop-item[data-state="locked"]{background:#dadbdc;color:#47494c;border-color:#bfc1c5}
+.shop-item:not([data-state="store"]) .shop-art{background:#0001;color:inherit}
+.shop-item:not([data-state="store"]) :is(small,button){color:inherit;border-color:currentColor}
+.shop-item[data-state="equipped"] :is(small,.shop-art){color:#431e00}
+.shop-item[data-state="locked"] .shop-art{filter:grayscale(1)}
+.shop-item:not([data-state="store"]) button:hover{color:#161616;background:#fff}
+
+.event-dot{font-size:11px;background:#a43125;color:white;border-radius:12px;padding:3px 8px;margin-left:10px;vertical-align:middle}
+.events-page{max-width:840px}
+.anniversary{border-radius:14px;overflow:hidden;border:1px solid #cac5b6;background:#fffdf6}
+.anniversary header{position:relative;isolation:isolate;overflow:hidden;padding:clamp(20px,4vw,38px);background:linear-gradient(120deg,#142e2b,#235849);color:#fff8e2}
+.anniversary header:after{content:'5';position:absolute;right:3%;top:-62px;font:bold 315px Georgia;transform:rotate(12deg);color:#ffda7b20;z-index:-1}
+.anniversary header h2{font-size:clamp(22px,4vw,36px);margin:18px 0}
+.anniversary header b{color:#ffdb83;font-size:26px}
+.anniversary progress{display:block;width:100%;height:10px;accent-color:#efb449;margin-top:14px}
+.event-content{padding:clamp(18px,3vw,32px)}
+.event-claim,.milestones{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.milestones{margin:15px 0;align-items:stretch}
+.milestones article{flex:1 1 180px;display:grid;gap:8px;background:#f2eddf;padding:18px;border-radius:8px}
+.milestones span{color:#236451;font-size:14px}
+.event-content p{line-height:1.65}
+
+.conveyor-seat-plays .actor-play:has(.judgment-row){min-width:0}
+.judgment-row{display:flex;align-items:center;justify-content:safe center;gap:7px;max-width:100%}
+.judgment-row .normal-play{min-width:0}
+.judgment-row .judgment-play{display:flex;flex-direction:column;align-items:center;flex:none;max-width:100%}
+.normal-play+.judgment-play{border-left:1px solid #ffffff65;padding-left:6px;max-width:50%}
+.judgment-play .seat-play-label{order:2;margin:2px 0 0;white-space:nowrap}
+.judgment-row .seat-play-cards{min-width:0;max-width:100%;overflow:auto}

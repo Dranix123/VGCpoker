@@ -304,3 +304,17 @@ test('disabled skill remains readable and unavailable to humans and bots',()=>{
  assert.match(ctx.detail,/该技能已被禁用，正在修复中/);
  assert.doesNotMatch(ctx.detail,/cv-skill-select/);
 });
+
+test('判定和正常出牌并排，单独判定也可展示',()=>{
+ const a={id:0,owner:0,name:'甲',count:2,resources:{},skill:'show',judgments:[{rank:5,suit:'H'}]};
+ const render=()=>table(false,false,{}, {actors:[a]});
+ assert.match(render(),/judgment-play.*判定/);
+ a.play={kind:'单张',cards:[{rank:4,suit:'C'}],ranks:[4],order:1};
+ assert.match(render(),/normal-play.*单张.*4.*judgment-play.*判定.*5/);
+});
+
+test('聚宝可在购买上限内多选',()=>{
+ const ctx=context({q:{kind:'buy',cards:[{}, {}, {}],maximum:2}});
+ assert.ok(vm.runInContext('conveyorChosen=[1,2];conveyorChoiceProgress(q,0).valid',ctx));
+ assert.ok(!vm.runInContext('conveyorChosen.push(3);conveyorChoiceProgress(q,0).valid',ctx));
+});

@@ -97,7 +97,7 @@ function conveyorWaiting(r){
    const chosen=mine===s.id;
    return `<button class="skill-card ${chosen?'chosen':''}" data-action="cv-skill-info" data-skill="${s.id}" aria-pressed="${chosen}"><strong>${s.name}</strong><small>${s.deal} 选 ${s.keep} · ${conveyorActiveSkills.has(s.id)?'主动技能':'按时机生效'}</small><span>${s.disabled?'已禁用':chosen?'已选择 ✓':'查看说明 →'}</span></button>`;
   }).join('')}</div>`;
- return roomHeading(r)+`<div class="conveyor-lobby"><section>${preparationSeats(r)}<div class="skill-catalog"><p>传送带 V1.0.1 · 可选 ${r.skills.filter(s=>!s.disabled).length} 项 ${r.options?.rmBan?" · RM 禁用："+((r.options.rmBanned||[]).map(id=>esc(conveyorSkill(id)?.name||id)).join("、")||"暂无"):""}</p>${catalog}</div></section><aside class="side-panel skill-ready"><h3>${mine?'已选 · '+esc(conveyorSkill(mine)?.name):'选择你的技能'}</h3><p>${r.options?.firstOutEndsRound?'首位走完即结束本轮 · 仅第一名加 2 分':'各自为战 · 第一名升 2 级，第二名升 1 级'}</p><p class="ready-status" role="status">${status}</p><button class="primary full" data-action="start" ${!host||!ready?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button>${host?`<button class="secondary full" data-action="bot" ${r.players.length===4?'disabled':''}>邀请规则 AI</button><button class="secondary full" data-action="model-bot" ${r.players.length===4||!state.preferences?.configured?'disabled':''}>邀请模型 AI</button>`:''}${botSkills?`<details class="bot-skill-options" data-table-panel="bot-skills"><summary>指定 AI 技能</summary>${botSkills}</details>`:''}</aside></div>`;
+ return roomHeading(r)+`<div class="conveyor-lobby"><section>${preparationSeats(r)}<div class="skill-catalog"><p>传送带 V1.0.2 · 可选 ${r.skills.filter(s=>!s.disabled).length} 项 ${r.options?.rmBan?" · RM 禁用："+((r.options.rmBanned||[]).map(id=>esc(conveyorSkill(id)?.name||id)).join("、")||"暂无"):""}</p>${catalog}</div></section><aside class="side-panel skill-ready"><h3>${mine?'已选 · '+esc(conveyorSkill(mine)?.name):'选择你的技能'}</h3><p>${r.options?.firstOutEndsRound?'首位走完即结束本轮 · 仅第一名加 2 分':'各自为战 · 第一名升 2 级，第二名升 1 级'}</p><p class="ready-status" role="status">${status}</p><button class="primary full" data-action="start" ${!host||!ready?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button>${host?`<button class="secondary full" data-action="bot" ${r.players.length===4?'disabled':''}>邀请规则 AI</button><button class="secondary full" data-action="model-bot" ${r.players.length===4||!state.preferences?.configured?'disabled':''}>邀请模型 AI</button>`:''}${botSkills?`<details class="bot-skill-options" data-table-panel="bot-skills"><summary>指定 AI 技能</summary>${botSkills}</details>`:''}</aside></div>`;
 }
 // Use public status and hand counts so live games and saved replays show the same modifiers.
 function levelStatuses(actor,actors){
@@ -180,8 +180,14 @@ function conveyorTable(r,g){
    else if(g.phase==='play'){
     if(!g.priorityWaiting&&c.turnActor===a.id&&!c.waiting&&!c.directPending)content='<div class="playing">出牌中...</div>';
    }
-   if(!['setup','draft','rps'].includes(g.phase)&&a.play)content+=seatPlayCards(a.play,g);
-   return `<div class="actor-play ${a.play?.order===g.playNumber?'latest':'older'}">${content}</div>`;
+   if(!['setup','draft','rps'].includes(g.phase)){
+    const normal=a.play?seatPlayCards(a.play,g):'';
+    if(a.judgments?.length){
+     const judged=seatPlayCards({kind:'判定',cards:a.judgments,ranks:[]},g);
+     content+=`<div class="judgment-row">${normal?`<div class="normal-play">${normal}</div>`:''}<div class="judgment-play">${judged}</div></div>`;
+    }else content+=normal;
+   }
+   return `<div class="actor-play ${a.judgments?.length||a.play?.order===g.playNumber?'latest':'older'}">${content}</div>`;
   }).join('');
   return `<div class="seat ${positions[(s-me+4)%4]} ${local?'own-seat':''} ${turn?'turn':''}">${local?'':portrait+details}<div>${seatRevealedHand(r,g,s)}</div><div class="seat-play conveyor-seat-plays">${plays}</div>${r.bubbles?.[s]?`<div class="speech-bubble" role="status" aria-label="${esc(p.name)}的发言">${esc(r.bubbles[s])}</div>`:''}</div>`;
  }).join('');
@@ -204,8 +210,8 @@ function conveyorTable(r,g){
  if(g.phase==='play'&&g.priorityWaiting)center=priorityStatus(g);
  const order=[...g.finished,...r.players.map((_,seat)=>seat).filter(seat=>!g.finished.includes(seat))];
  const standings=g.phase==='over'&&g.winner.length?`<table class="conveyor-standings"><thead><tr><th>名次</th><th>玩家</th><th>等级</th></tr></thead><tbody>${order.map((seat,index)=>`<tr><td>${r.options?.firstOutEndsRound&&index>0?'未走完':index+1}</td><td>${esc(r.players[seat].name)}</td><td>${ranks[g.scores[seat]+3]}${c.gradeChanges?.[seat]?'（+'+c.gradeChanges[seat]+'）':'（不变）'}</td></tr>`).join('')}</tbody></table>`:'';
- const result=g.phase==='over'?`<section class="result-banner"><h2>${r.spectator||!g.winner.length?'本局结束':g.winner.includes(me)?'胜利':'失败'}</h2><p>${g.winner.length?g.winner.map(s=>esc(r.players[s].name)).join('、')+' 获胜 · '+(g.roundComplete?'本轮结束 · 下一轮主牌 ':'下一局主牌 ')+ranks[g.nextMain]:'等级不变'}</p>${standings}<div class="settlement-hands">${c.actors.filter(a=>c.remainingActorHands?.[a.id]?.length).map(a=>{const cards=c.remainingActorHands[a.id];return `<section class="settlement-hand"><h3>${esc(a.name)} <small>剩余 ${cards.length} 张</small></h3><div class="settlement-cards">${cards.length?cards.map(x=>`<span class="settlement-card ${['H','D'].includes(x.suit)||x.rank===17?'red':''}">${ranks[x.rank]}${suits[x.suit]}</span>`).join(''):'<span class="muted">已出完</span>'}</div></section>`;}).join('')}</div></section>`:'';
- const history=tableHistory(g,`弃牌 ${c.discard}${c.destroyed?' · 已销毁急牌 '+c.destroyed:''}`,r.replay);
+ const result=g.phase==='over'?`<section class="result-banner"><h2>${r.spectator||!g.winner.length?'本局结束':g.winner.includes(me)?'胜利':'失败'}</h2><p>${g.winner.length?g.winner.map(s=>esc(r.players[s].name)).join('、')+' 获胜 · '+(g.roundComplete?'本轮结束 · 下一轮主牌 ':'下一局主牌 ')+ranks[g.nextMain]:'等级不变'}${g.ratingChange==null?'':' · '+(g.ratingChange>0?'+':'')+g.ratingChange+' 积分'}</p>${standings}<div class="settlement-hands">${c.actors.filter(a=>c.remainingActorHands?.[a.id]?.length).map(a=>{const cards=c.remainingActorHands[a.id];return `<section class="settlement-hand"><h3>${esc(a.name)} <small>剩余 ${cards.length} 张</small></h3><div class="settlement-cards">${cards.length?cards.map(x=>`<span class="settlement-card ${['H','D'].includes(x.suit)||x.rank===17?'red':''}">${ranks[x.rank]}${suits[x.suit]}</span>`).join(''):'<span class="muted">已出完</span>'}</div></section>`;}).join('')}</div></section>`:'';
+ const history=tableHistory(g,`弃牌堆 ${c.discard} 张<br>已销毁急牌 ${c.destroyedUrgent??0} 张<br>已销毁普通牌 ${c.destroyedNormal??0} 张`,r.replay);
  if(g.phase==='over'&&!r.replay)return roomHeading(r,true,history)+settlement(r,result);
  const focus=c.actors.filter(a=>a.owner===me);
  const cardOptions=g.hand.some(x=>x.rank===14&&(x.suit==='S'||c.skill==='wild'))?'<button class="text-button" data-action="declare-wild" hidden>指定赖子</button>':'';
@@ -250,9 +256,9 @@ function conveyorChoice(q,c){
 function conveyorChoiceProgress(q,handCount){
  const count=q.cards?conveyorChosen.length:selected.size;
  const exact=['maximum','urgent-max','duel','gift-card'].includes(q.kind)?1:['discard','give','swap-other'].includes(q.kind)?Math.min(q.count,handCount):q.kind==='stars'?q.cards.length:null;
- const maximum=['retain','buy'].includes(q.kind)?1:q.kind==='split'?handCount-1:['redemption','inspire','scavenge'].includes(q.kind)?q.maximum??null:null;
+ const maximum=q.kind==='retain'?1:q.kind==='buy'?Math.min(q.cards.length,q.maximum??q.cards.length):q.kind==='split'?handCount-1:['redemption','inspire','scavenge'].includes(q.kind)?q.maximum??null:null;
  const minimum=['split','scavenge'].includes(q.kind)?1:0;
- const labels={redemption:q.title,inspire:q.title,discard:q.title,give:q.title,duel:q.title,stars:'按点击顺序排列，左侧先发',retain:'选中的牌会保留',buy:'选中的牌会买入',reflux:'选中的已出牌放回牌堆底',stash:'选中的手牌存入展示区',split:'选中的牌分给手牌 B'};
+ const labels={redemption:q.title,inspire:q.title,discard:q.title,give:q.title,duel:q.title,stars:'按点击顺序排列，左侧先发',retain:'选中的牌会保留',buy:'可多选，每张消耗1金钱',reflux:'选中的已出牌放回牌堆底',stash:'选中的手牌存入展示区',split:'选中的牌分给手牌 B'};
  const hasCards=!!q.cards||conveyorHandChoices.has(q.kind);
  return {valid:exact!==null?count===exact:count>=minimum&&(maximum===null||count<=maximum),text:hasCards?`${labels[q.kind]||'选择手牌'} · 已选 ${count}${exact!==null?' / '+exact:maximum!==null?' / 最多 '+maximum:minimum?' / 至少 '+minimum:''} 张`:''};
 }
@@ -386,4 +392,4 @@ document.addEventListener('submit',async e=>{
  }catch(error){const target=f.querySelector('.form-error');if(target)target.textContent=error.message;else toast(error.message);}
 });
 
-function conveyorRules(){showModal('cv-rules',`<h2>传送带 · S1 Split 1 · V1.0.1</h2><p>四人各自为战，固定 110 张牌，不使用爆牌、进贡和升变，沿用 4A4A4 标准牌型。每人独立记录等级，第一名升两级、第二名升一级，其他人不变；下一局使用第一名的主牌。通常打到只剩一人时结算。建房启用「首位走完即结算」后，首位走完的人加 2 分，其余不加分，本轮立即结束。行动后自动发一张；前两次轮到自己时，出空仍继续发一张；第三次起走完手牌与未出展示区才可获胜。使用急牌轮换手牌时，将弃牌堆中随机一半的非急牌（向下取整）洗混后放回牌堆底。4A4 类组合按牌面上的 4 和 A 判定。</p><p>技能可以重复选择。出牌、不出或被跳过后进入抽牌阶段，默认抽一张，随后扣除已生效的回合效果。插入勾、点、叉也算一次行动。特殊出牌直接取得牌权时，完成响应后，其余在场玩家各结算一次抽牌，再由持有自由牌权的人领出。开局先手不触发自由牌权技能。前两次出空仍抽一张，第三次起清空手牌和未出展示区后即走完。</p><p>2 为 15，主牌为 16。判定时小王为 20、大王为 25、急牌为 2。主牌参与顺子时按原点数。判定牌视为已打出，结算后进入弃牌堆。</p><p>急牌可以随时使用。可令目标抓五张、弃自己零至两张（可出完）、禁手两回合、免抽四回合、弃最大牌、封禁技能四回合或强化下一次判定。第四次必须轮换，随机回收一半已打出的非急牌，其余销毁。RM 模式每局禁用已选技能，可选少于六个时仅解禁最早一局的技能。</p>${(state.room.skills||[]).map(s=>`<details><summary>${esc(s.name)} · ${s.deal} 选 ${s.keep}</summary><p class="skill-description">${skillDescription(s)}</p></details>`).join('')}`);}
+function conveyorRules(){showModal('cv-rules',`<h2>传送带 · S1 Split 1 · V1.0.2</h2><p>四人各自为战，固定 110 张牌，不使用爆牌、进贡和升变，沿用 4A4A4 标准牌型。每人独立记录等级，第一名升两级、第二名升一级，其他人不变；下一局使用第一名的主牌。通常打到只剩一人时结算。建房启用「首位走完即结算」后，首位走完的人加 2 分，其余不加分，本轮立即结束。行动后自动发一张；前两次轮到自己时，出空仍继续发一张；第三次起走完手牌与未出展示区才可获胜。使用急牌轮换手牌时，将弃牌堆中随机一半的非急牌（向下取整）洗混后放回牌堆底。4A4 类组合按牌面上的 4 和 A 判定。</p><p>技能可以重复选择。出牌、不出或被跳过后进入抽牌阶段，默认抽一张，随后扣除已生效的回合效果。插入勾、点、叉也算一次行动。特殊出牌直接取得牌权时，完成响应后，其余在场玩家各结算一次抽牌，再由持有自由牌权的人领出。开局先手不触发自由牌权技能。前两次出空仍抽一张，第三次起清空手牌和未出展示区后即走完。</p><p>2 为 15，主牌为 16。判定时小王为 20、大王为 25、急牌为 2。主牌参与顺子时按原点数。判定牌视为已打出，结算后进入弃牌堆。</p><p>急牌可以随时使用。可令目标抓五张、弃自己零至两张（可出完）、禁手两回合、免抽四回合、弃最大牌、封禁技能四回合或强化下一次判定。第四次必须轮换，随机回收一半已打出的非急牌，其余销毁。RM 模式每局禁用已选技能，可选少于六个时仅解禁最早一局的技能。</p>${(state.room.skills||[]).map(s=>`<details><summary>${esc(s.name)} · ${s.deal} 选 ${s.keep}</summary><p class="skill-description">${skillDescription(s)}</p></details>`).join('')}`);}

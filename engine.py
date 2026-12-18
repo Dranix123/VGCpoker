@@ -43,6 +43,19 @@ def strength(rank, main=3, mode='standard'):
     if mode != 'landlord' and rank == main: return 15.5
     return printed_rank(rank)
 
+def wing_sizes(counts, body):
+    # Pool jokers only as attachments. Preserve the physical ranks in the play.
+    sizes = [n for r,n in counts.items() if r not in body and r not in (16,17)]
+    jokers = sum(counts[r] for r in (16,17) if r not in body)
+    return [min(2,n-i) for n in sizes+[jokers] for i in range(0,n,2)]
+
+def wing_pairs(groups):
+    # Keep the first pair of each rank available before taking repeated pairs.
+    ordinary = [g for g in groups if g and g[0]['rank'] not in (16,17)]
+    jokers = [c for g in groups for c in g if c['rank'] in (16,17)]
+    pools = ordinary + [jokers]
+    return [g[i:i+2] for i in range(0,max(map(len,pools)),2) for g in pools if i+1<len(g)]
+
 def airplane_wings(ranks, mode):
     if mode == 'basic' or 18 in ranks: return
     counts = Counter(map(printed_rank, ranks))
@@ -52,7 +65,7 @@ def airplane_wings(ranks, mode):
             for start in range(3, 16 - width):
                 body = range(start, start + width)
                 if not all(counts[r] == 3 for r in body): continue
-                wings = [n for r, n in counts.items() if r not in body]
+                wings = wing_sizes(counts, body) if mode != 'landlord' else [n for r,n in counts.items() if r not in body]
                 if unit == 2 and (len(wings) != width or any(n != 2 for n in wings)): continue
                 yield dict(kind=kind, n=len(ranks), value=body[-1], power=0, ranks=ranks)
 
@@ -64,8 +77,8 @@ def wide_airplanes(ranks, counts, single_wings):
             for start in range(3, 16 - width):
                 body = range(start, start + width)
                 if any(counts[r] != size for r in body): continue
-                wings = [count for r, count in counts.items() if r not in body]
-                paired = not single_wings and bool(wings) and all(v == 2 for v in wings)
+                wings = wing_sizes(counts, body)
+                paired = not single_wings and bool(wings) and len(wings) % width == 0 and all(v == 2 for v in wings)
                 units = len(wings) if paired else sum(wings)
                 if units and (units % width or not 1 <= units // width <= size - 2): continue
                 label = numerals.get(size, str(size)) + '张飞机'
@@ -99,7 +112,7 @@ def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)
         numerals = {1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八', 9: '九', 10: '十'}
         for rank in keys:
             body = counts[rank]
-            wings = [counts[r] for r in keys if r != rank]
+            wings = wing_sizes(counts, (rank,))
             if body < 3 or not wings: continue
             paired = not single_wings and all(v == 2 for v in wings)
             count = len(wings) if paired else sum(wings)
@@ -147,13 +160,13 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
     original = [c.get('printedRank', c['rank']) for c in cards]
     wild = [i for i, c in enumerate(cards) if original[i] == 14 and (all_aces or c['suit'] == 'S')]
     if original and all(rank == 14 for rank in original):
-        return classifications(original, mode, main, pattern) if wildcard is None else []
+        return classifications(ranks, mode, main, pattern) if wildcard is None else []
     if wildcard is not None:
         if mode in ('landlord', 'basic') or len(cards) < 2 or not wild: return []
         if isinstance(wildcard, dict):
             allowed_ids = {cards[i]['id'] for i in wild}
             if not set(wildcard) <= allowed_ids or any(not valid_wildcard(r) for r in wildcard.values()): return []
-            for i in wild: ranks[i] = wildcard_rank(wildcard.get(cards[i]['id'], 14))
+            for i in wild: ranks[i] = wildcard_rank(wildcard.get(cards[i]['id'], ranks[i]))
         else:
             if wildcard not in RANKS: return []
             for i in wild: ranks[i] = wildcard
@@ -204,9 +217,12 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
         if any(fixed[r] > body[r] for r in body): continue
         wing_fixed = Counter({r: v for r, v in fixed.items() if r not in body})
         if paired:
-            if len(wing_fixed) > wings or any(v > 2 for v in wing_fixed.values()): continue
+            pairs = Counter({r:n+n%2 for r,n in wing_fixed.items() if r not in (16,17)})
+            for r in (16,17): pairs[r] = wing_fixed[r]
+            remaining = 2*wings - sum(pairs.values())
+            if remaining < 0 or remaining%2: continue
             extras = [r for r in RANKS if r not in body and r not in wing_fixed]
-            target = body + Counter({r: 2 for r in wing_fixed}) + Counter({r: 2 for r in extras[:wings - len(wing_fixed)]})
+            target = body + pairs + Counter({r:2 for r in extras[:remaining//2]})
         elif unique:
             if sum(wing_fixed.values()) > wings: continue
             extras = [r for r in RANKS if r not in body and r not in wing_fixed]
@@ -743,6 +759,8 @@ class Game:
             for n in range(2, len(group) + 1): sets.append(group[:n])
         for r, group in groups.items():
             if self.mode != 'basic' and len(group) >= 3:
+                if self.mode in ('standard','trio') and r not in (16,17) and groups.get(16) and groups.get(17):
+                    sets.append(group[:3]+groups[16][:1]+groups[17][:1])
                 for other, wing in groups.items():
                     if other != r:
                         sets.append(group[:3] + wing[:1])
@@ -759,7 +777,7 @@ class Game:
                             others = [g for r, g in groups.items() if r < start or r > end]
                             width = end - start + 1
                             singles = [c for g in others for c in g]
-                            pairs = [g[:2] for g in others if len(g) >= 2]
+                            pairs = wing_pairs(others) if self.mode != 'landlord' else [g[:2] for g in others if len(g) >= 2]
                             if len(singles) >= width: sets.append(seq + singles[:width])
                             if len(pairs) >= width: sets.append(seq + [c for g in pairs[:width] for c in g])
         if self.mode in ('standard', 'trio'):
@@ -773,7 +791,7 @@ class Game:
                         if width < 2: continue
                         sets.append(seq[:])
                         others = [g for r, g in groups.items() if r < start or r > end]
-                        for units in ([[c] for g in others for c in g], [g[:2] for g in others if len(g) >= 2]):
+                        for units in ([[c] for g in others for c in g], wing_pairs(others)):
                             for count in range(1, size - 1):
                                 needed = width * count
                                 if len(units) >= needed: sets.append(seq + [c for g in units[:needed] for c in g])
@@ -782,7 +800,7 @@ class Game:
             if self.mode == 'basic' or len(group) < 4: continue
             others = [g for rank, g in groups.items() if rank != r]
             singles = [c for g in others for c in g]
-            pairs = [g[:2] for g in others if len(g) >= 2]
+            pairs = wing_pairs(others) if self.mode != 'landlord' else [g[:2] for g in others if len(g) >= 2]
             if self.mode == 'landlord':
                 if len(singles) >= 2: sets.append(group[:4] + singles[:2])
                 if len(pairs) >= 2: sets.append(group[:4] + [c for g in pairs[:2] for c in g])
@@ -825,7 +843,7 @@ class Game:
                     needed = max(1, size - len(group))
                     if needed > len(wild) or size - needed > len(group): continue
                     body = group[:size - needed] + wild[:needed]
-                    for units in ([[g[0]] for g in others], [[c] for g in others for c in g], [g[:2] for g in others if len(g) >= 2]):
+                    for units in ([[g[0]] for g in others], [[c] for g in others for c in g], wing_pairs(others)):
                         for count in range(1, min(size - 2, len(units)) + 1):
                             sets.append(body + [c for g in units[:count] for c in g])
             multiples = [(1, 5), (2, 3), (3, 2)] + [(size, 2) for size in range(4, max((len(g) for g in natural.values()), default=0) + len(wild) + 1)]
@@ -843,7 +861,7 @@ class Game:
                             sets.append(body)
                             if multiple >= 4:
                                 others = [g for r, g in natural.items() if r < start or r > end]
-                                for units in ([[c] for g in others for c in g], [g[:2] for g in others if len(g) >= 2]):
+                                for units in ([[c] for g in others for c in g], wing_pairs(others)):
                                     for count in range(1, multiple - 1):
                                         total = width * count
                                         if len(units) >= total: sets.append(body + [c for g in units[:total] for c in g])
