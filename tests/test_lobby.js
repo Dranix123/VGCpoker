@@ -209,3 +209,33 @@ test('传送带准备座位显示初始和续局等级，空位无等级',()=>{
   ctx.r.seatGrades=[11,14];
   assert.deepEqual(grades(),['等级 J','等级 A']);
 });
+
+test('商城按余额和持有状态展示购买、佩戴、卸下，并保留预览',()=>{
+ const user={effects:[],titles:["早期测试者"],points:1500};
+ const ctx={state:{user,features:{shop:{effects:{星芒绽放:1500,彩带:null},titles:{无冕传奇:2400}}}},esc:String};
+ vm.runInNewContext(source.slice(source.indexOf('function titleBadge('),source.indexOf('function playCosmetic(')),ctx);
+ const html=ctx.shopScreen();
+ for(const text of ['购买特效','购买称号','预览','积分不足','data-operation="buy"'])assert.ok(html.includes(text));
+ user.effects.push('星芒绽放');user.points=0;
+ assert.doesNotMatch(ctx.shopScreen(),/data-operation="equip"/);
+ assert.match(ctx.shopScreen(true),/早期测试者/);
+ assert.match(ctx.shopScreen(true),/未拥有/);
+ assert.match(ctx.shopScreen(true),/无冕传奇/);
+ assert.match(ctx.shopScreen(true),/data-state="owned"/);
+ assert.match(ctx.shopScreen(true),/data-operation="equip"/);
+ assert.doesNotMatch(html.split('data-item="彩带"')[1].split('</article>')[0],/积分|shop-item/);
+ user.effect='星芒绽放';
+ assert.match(ctx.shopScreen(true),/data-operation="remove"/);
+ assert.match(ctx.shopScreen(true),/data-state="equipped"/);
+ assert.match(ctx.titleBadge('墨线新秀'),/<strong/);
+});
+
+test('五周年预热展示里程碑、可领取积分和截止状态',()=>{
+ const anniversary={played:7,claimed:2,active:true,available:100};
+ const ctx={state:{anniversary,user:{points:25}}};
+ vm.runInNewContext(source.slice(source.indexOf('function eventsScreen('),source.indexOf('function lobby(')),ctx);
+ const html=ctx.eventsScreen();
+ for(const text of ['Fieldlark Group五周年预热','领取 100 积分','已解锁','还差 8 场'])assert.ok(html.includes(text));
+ Object.assign(anniversary,{active:false,available:0});
+ assert.match(ctx.eventsScreen(),/disabled>已结束/);
+});

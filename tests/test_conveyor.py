@@ -45,6 +45,27 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(len(ids),len(set(ids)), 'duplicate physical card')
         self.assertEqual(set(ids),set(c.all_cards),'lost physical card')
 
+    def test_judgment_display_before_and_after_play(self):
+        game=self.game('show','money','blood','anchor')
+        c=self.table(game,[[4,8],[6,9],[7,11],[10,12]])
+        def actor(): return game.view(1)['conveyor']['actors'][0]
+        old=dict(kind='单张',cards=[dict(rank=9,suit='S')],ranks=[9],order=0)
+        c.display_action(0,old)
+        c.enter_turn()
+        c.performance(0)
+        self.assertIsNone(actor()['play'])
+        self.assertEqual(actor()['judgments'],[dict(rank=7,suit='C')])
+        self.assertIs(c.seat_plays[0],old)
+        play=dict(kind='单张',cards=[dict(rank=4,suit='H')],ranks=[4],order=1)
+        c.display_action(0,play)
+        self.assertEqual(actor()['play'],play)
+        self.assertEqual(len(actor()['judgments']),1)
+        c.judge(0,dict(rank=8,suit='D'))
+        self.assertEqual(len(actor()['judgments']),2)
+        c.resources[0]['turns']+=1
+        c.enter_turn()
+        self.assertEqual(actor()['judgments'],[])
+
     def test_timed_status_sources(self):
         c=self.game('money','blood','show','party').core
         c.disable_skill(0,1,source='阴影')
@@ -678,6 +699,37 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual([r['skillBan'] for r in c.resources],[0,3,0,3])
         self.assertFalse(c.pending)
         self.conservation(g)
+
+    def test_shifted_ace_specials(self):
+        for amount,target in ((1,15),(-1,13)):
+            for action,chain in [('dot','play'),('hook','cross')]:
+                g=self.game('show','anchor','anchor','anchor')
+                c=self.table(g,[[14,8],[5],[6],[7]])
+                c.resources[0].update(bonus=int(amount>0),lower=int(amount<0))
+                c.play_number=1;c.last_seat=1
+                c.last=dict(kind='对子',n=2,ranks=[14,14],special=chain,power=0,value=14)
+                with self.assertRaises(RuleError):c.validate_play(0,c.hands[0][:1],action)
+                c.last.update(ranks=[target,target],value=target)
+                combo,_=c.validate_play(0,c.hands[0][:1],action)
+                self.assertEqual(combo['ranks'],[target])
+
+    def test_repeat_pairs_in_conveyor(self):
+        g=self.game('anchor','money','blood','show')
+        c=self.table(g,[[6]*6+[17]*4+[7]*4+[9],[8],[9],[10]])
+        g.action(0,'play',[card['id'] for card in c.hands[0][:-1]])
+        self.assertEqual(c.last['kind'],'六带四对')
+
+    def test_money_multiple_and_joker_wings(self):
+        g=self.game('anchor','money','anchor','anchor')
+        c=self.table(g,[[5,5,5,16,17,8],[7],[8],[9]])
+        ids=[card['id'] for card in c.hands[0][:5]]
+        c.resources[1]['money']=2
+        g.action(0,'play',ids)
+        self.assertEqual(c.last['kind'],'三带一对')
+        g.action(1,'choice',ids[-2:])
+        self.assertEqual(c.resources[1]['money'],0)
+        self.assertTrue(set(ids[-2:]) <= {x['id'] for x in c.hands[1]})
+        self.assertEqual(len(c.seat_plays[0]['cards']),5)
 
     def test_money_buy_removes_entity_keeps_display(self):
         g=self.game('balance','money');c=self.table(g,[[4,6],[7],[8],[9]])

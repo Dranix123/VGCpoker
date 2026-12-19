@@ -43,7 +43,7 @@ test('play and pass respect turn, priority window and free lead while preserving
  const fn=source.slice(source.indexOf('function urgentSelected(){'),source.indexOf('function selectedPlay(){'))+
    source.slice(source.indexOf('function selectionUpdate(){'),source.indexOf('let cardSweep='));
  for(const scenario of ['other-turn','own-turn','own-turn-with-cross','free-lead','priority-response','own-clock','other-clock','narrating']){
-  const play={},pass={},label={},g={mode:'basic',phase:'play',turn:scenario==='other-turn'?1:0,last:{},lastSeat:1,response:scenario==='priority-response'?{}:null};
+  const play={dataset:{}},pass={},label={},g={mode:'basic',phase:'play',turn:scenario==='other-turn'?1:0,last:{},lastSeat:1,response:scenario==='priority-response'?{}:null};
   if(scenario==='priority-response')g.turn=1;
   if(scenario==='own-turn-with-cross')g.response={};
   if(scenario==='free-lead')g.last=null;
@@ -52,6 +52,7 @@ test('play and pass respect turn, priority window and free lead while preserving
   const selectedCard={dataset:{card:'card'},classList:{toggle(_,on){selectedCard.selected=on;}},setAttribute(){}};
   const ctx={state:{room:{mode:'basic',seat:0,game:g,players:[{}],audioWaiting:scenario==='narrating'}},selected:new Set(['card']),$:s=>s==='[data-action="play"]'?play:s==='[data-action="pass"]'?pass:s==='[data-play-label]'?label:null,$$:()=>[selectedCard],Node:{TEXT_NODE:3}};
   vm.createContext(ctx);vm.runInContext(fn+'selectionUpdate();',ctx);
+  assert.equal(play.dataset.ready,['other-turn','other-clock'].includes(scenario)?'off':'play',scenario);
   assert.equal(!!play.disabled,['other-turn','other-clock'].includes(scenario),scenario);
   assert.equal(!!pass.disabled,['other-turn','other-clock','free-lead'].includes(scenario),scenario);
   assert.equal(pass.value,['priority-response','own-clock'].includes(scenario)?'priority-decline':'pass',scenario);
@@ -66,12 +67,13 @@ test('selecting an urgent enables the gift button off turn and retains Conveyor 
  const fn=source.slice(source.indexOf('function urgentSelected(){'),source.indexOf('function selectedPlay(){'))+
    source.slice(source.indexOf('function selectionUpdate(){'),source.indexOf('let cardSweep='));
  for(const mode of ['standard','trio','conveyor']){
-  const play={},label={},g={mode,phase:'play',turn:1,priorityClock:{mine:false},hand:[{id:'urgent',rank:18},{id:'gift',rank:6}]};
+  const play={dataset:{}},label={},g={mode,phase:'play',turn:1,priorityClock:{mine:false},hand:[{id:'urgent',rank:18},{id:'gift',rank:6}]};
   if(mode==='conveyor')g.conveyor={actor:0,turnActor:1,resources:{}};
   const r={mode,seat:0,players:[{}],game:g};
   const ctx={state:{room:r},selected:new Set(['urgent']),$:s=>s==='[data-action="play"]'?play:s==='[data-play-label]'?label:null,$$:()=>[],conveyorAfterRender(){}};
   vm.createContext(ctx);vm.runInContext(fn,ctx);
   vm.runInContext('selectionUpdate()',ctx);
+  assert.equal(play.dataset.ready,'play');
   assert.equal(label.textContent,'急!');assert.equal(play.disabled,false);
   r.audioWaiting=true;vm.runInContext('selectionUpdate()',ctx);assert.equal(play.disabled,false);
   r.audioWaiting=false;

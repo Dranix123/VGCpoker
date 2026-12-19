@@ -51,6 +51,34 @@ class ServerIntegration(unittest.TestCase):
     def setUp(self):
         server.ROOMS.clear();server.WATCHING.clear()
 
+    def test_shop_purchase(self):
+        client=self.clients[0]
+        uid=self.users[0]['id']
+        def shop(group,item,action='buy'):
+            return self.request(client,'shop',dict(group=group,item=item,action=action,price=0))[0]
+        with server.db() as c:
+            old=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+            c.execute('UPDATE users SET points=2600 WHERE id=?',(uid,))
+        try:
+            self.assertEqual(shop('effects','彩带'),400)
+            self.assertEqual(shop('titles','墨线新秀','equip'),200)
+            self.assertEqual(shop('titles','墨线新秀','remove'),200)
+            self.assertEqual(shop('titles','银笔高手'),200)
+            self.assertEqual(shop('titles','无冕传奇'),400)
+            self.assertEqual(shop('titles','银笔高手'),400)
+            self.assertEqual(shop('titles','银笔高手','equip'),200)
+            self.assertEqual(shop('effects','星芒绽放','equip'),400)
+            self.assertEqual(shop('effects','星芒绽放'),200)
+            self.assertEqual(shop('effects','星芒绽放','equip'),200)
+            u=self.request(client,'state')[1]['user']
+            self.assertEqual((u['points'],u['effect'],u['rank']),(0,'星芒绽放','银笔高手'))
+            self.assertEqual(shop('effects','星芒绽放','remove'),200)
+        finally:
+            with server.db() as c:
+                c.execute('DELETE FROM effects WHERE user_id=?',(uid,))
+                c.execute("DELETE FROM title_grants WHERE user_id=? AND title='银笔高手'",(uid,))
+                c.execute("UPDATE users SET points=?,title='' WHERE id=?",(old,uid))
+
     def test_title_selection_and_grants(self):
         client=self.clients[0]
         uid=self.users[0]['id']
@@ -60,12 +88,15 @@ class ServerIntegration(unittest.TestCase):
             old=db.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
             db.execute('UPDATE users SET points=2500 WHERE id=?',(uid,))
         try:
-            self.assertEqual(len(self.request(client,'state')[1]['user']['titles']),5)
+            self.assertEqual(self.request(client,'state')[1]['user']['titles'],['墨线新秀'])
+            self.assertEqual(choose('无冕传奇'),400)
+            self.assertEqual(choose(''),200)
+            self.assertEqual(self.request(client,'state')[1]['user']['rank'],'')
             self.assertEqual(choose('墨线新秀'),200)
             self.assertEqual(self.request(client,'state')[1]['user']['rank'],'墨线新秀')
             self.assertEqual(choose('纪念'),400)
             with server.db() as db: db.execute('INSERT INTO title_grants VALUES (?,?)',(uid,'纪念'))
-            self.assertEqual(choose('纪念'),200)
+            self.assertEqual(self.request(client,'shop',dict(group='titles',item='纪念',action='equip'))[0],200)
         finally:
             with server.db() as db:
                 db.execute('DELETE FROM title_grants WHERE user_id=?',(uid,))
@@ -92,6 +123,25 @@ class ServerIntegration(unittest.TestCase):
             toggle(False)
             with server.db() as db: db.execute('DELETE FROM playtest_access WHERE user_id=?',(uid,))
 
+    def test_return_bonus_after_seven_missed_dates(self):
+        uid=self.users[0]['id']
+        today=server.checkin_day()
+        self.assertNotIn('returnBonus',server.checkin_status(None,today))
+        with server.db() as c:
+            initial=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+            c.execute('INSERT INTO daily_checkins VALUES(?,?,1,10)',(uid,(today-timedelta(days=8)).isoformat()))
+        try:
+            with patch.object(server,'checkin_day',return_value=today),patch.object(server.secrets,'randbelow',return_value=0):
+                self.assertNotIn('returnBonus',server.checkin_status(dict(day=(today-timedelta(days=7)).isoformat()),today))
+                self.assertEqual(server.daily_checkin(uid),dict(checked=True,streak=1,reward=130,returnBonus=100))
+                self.assertEqual(server.daily_checkin(uid)['reward'],130)
+                with server.db() as c:
+                    self.assertEqual(c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0],initial+130)
+        finally:
+            with server.db() as c:
+                c.execute('DELETE FROM daily_checkins WHERE user_id=?',(uid,))
+                c.execute('UPDATE users SET points=? WHERE id=?',(initial,uid))
+
     def test_checkin_once_daily_doubles_from_day_seven_and_resets_after_gap(self):
         local_day = date(2026,11,26)
         client = self.clients[0]
@@ -100,11 +150,11 @@ class ServerIntegration(unittest.TestCase):
         total = 0
         try:
             for offset, expected_streak in enumerate([1,2,3,4,5,6,7,8,0,1]):
-                with patch.object(server,'checkin_day',return_value=local_day+timedelta(days=offset)), patch.object(server.secrets,'randbelow',return_value=20):
+                with patch.object(server,'checkin_day',return_value=local_day+timedelta(days=offset)), patch.object(server.secrets,'randbelow',return_value=30):
                     if expected_streak == 0:
                         self.assertEqual(self.request(client,'state')[1]['checkin']['streak'],8)
                         continue
-                    points = 60 if expected_streak >= 7 else 30
+                    points = 120 if expected_streak >= 7 else 60
                     total += points
                     expected = dict(checked=True,streak=expected_streak,reward=points)
                     for _ in range(2):
@@ -128,7 +178,7 @@ class ServerIntegration(unittest.TestCase):
             status, data = self.request(client, path)
             self.assertEqual(status, 200)
             profile = self.request(peer, 'state')[1]['user']
-            self.assertEqual(data['players'], [{k:v for k,v in profile.items() if k not in ('title','titles','autoTitle')}])
+            self.assertEqual(data['players'], [{k:v for k,v in profile.items() if k not in ('title','titles','effect','effects','titleCatalog')}])
         self.assertEqual(self.request(outsider, path)[0], 404)
         self.assertEqual(self.request(host, 'leaderboard?roomPlayer=' + str(self.users[3]['id']))[0], 404)
 
@@ -451,9 +501,10 @@ class ServerIntegration(unittest.TestCase):
         self.assertNotIn('priorityResponder',view)
         self.assertEqual(view['response']['moves'][0]['action'],'dot')
         server.perform_game_action(room,0,{'action':'pass','actor':0})
-        with patch('server.time.sleep',side_effect=[None,RuntimeError('stop loop')]):
-            with self.assertRaisesRegex(RuntimeError,'stop loop'): server.bot_loop()
-        self.assertNotEqual(core.turn,2)
+        for now in (100,101):
+            with patch('server.time.monotonic',return_value=now), patch('server.time.sleep',side_effect=[None,RuntimeError('stop loop')]):
+                with self.assertRaisesRegex(RuntimeError,'stop loop'): server.bot_loop()
+            self.assertEqual(core.turn==2,now==100)
 
     def test_audio_ack_from_previous_match_cannot_release_current_event(self):
         code=self.new_room('basic',4);room=server.ROOMS[code];room['matchId']='current'
@@ -743,6 +794,22 @@ class ServerIntegration(unittest.TestCase):
         room['priorityClock']['expires']=0;server.update_priority_clock(room)
         self.assertFalse(g.core.priority)
         self.assertEqual(server.room_view(room,self.users[0]['id'])['game']['conveyor']['actor'],0)
+
+    def test_twins_announce_actual_hand_and_destroyed_counts(self):
+        from test_conveyor import ConveyorRules
+        rules=ConveyorRules()
+        for actor,label in enumerate(('A','B')):
+            g=rules.game('twins','anchor','anchor','anchor')
+            c=rules.table(g,[[5,9],[6,10],[7,11],[8,12],[9,13]])
+            c.turn=actor
+            c.destroyed=[dict(rank=18),dict(rank=15),dict(rank=15)]
+            room=dict(code='twins',mode='conveyor',game=g,players=g.players,options={},revision=1)
+            server.perform_game_action(room,0,dict(action='play',actor=actor,ids=[c.hands[actor][0]['id']]))
+            name=g.players[0]['name']+'（'+label+'）'
+            self.assertIn(dict(text=name+'出牌'),room['audioEvent']['items'])
+            self.assertTrue(any(name in line for line in c.log))
+            view=g.view(0)['conveyor']
+            self.assertEqual((view['destroyedUrgent'],view['destroyedNormal']),(1,2))
 
     def test_buy_logs_the_card_and_preserves_private_gain_voice(self):
         from conveyor import ConveyorGame
@@ -1171,8 +1238,9 @@ class ServerIntegration(unittest.TestCase):
                 initial = self.request(host, 'state')[1]['room']['game']
                 self.assertEqual(initial['counts'][0], len(initial['hand']))
                 if mode == 'conveyor':
-                    self.assertEqual(initial['counts'], [len(hand) for hand in game.core.hands])
-                    self.assertEqual([actor['count'] for actor in initial['conveyor']['actors']], initial['counts'])
+                    actors=initial['conveyor']['actors']
+                    self.assertEqual([a['count'] for a in actors], [len(hand) for hand in game.core.hands])
+                    self.assertEqual(initial['counts'], [sum(a['count'] for a in actors if a['owner']==i) for i in range(count)])
                     continue
                 self.assertEqual(initial['counts'][1:], [None] * (count - 1))
                 if mode in ('basic', 'trio', 'standard'):
@@ -1335,6 +1403,71 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual(self.request(self.clients[0],'action',{'action':'play','ids':['forged'],'revision':data['revision']})[0],400)
         # A fresh client with the same session returns to exactly the same room.
         self.assertEqual(self.request(self.clients[0],'state')[1]['room']['code'],code)
+
+    def test_anniversary_claim_and_unlocks(self):
+        uid=self.users[0]['id']
+        players=[dict(id=uid),dict(id='bot',bot=True)]
+        with server.db() as original,server.sqlite3.connect(':memory:') as c:
+            original.backup(c)
+            c.execute('DELETE FROM anniversary_progress')
+            c.commit()
+            before=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+            with patch.object(server,'db',return_value=c),patch.object(server,'checkin_day',return_value=date(2027,2,17)) as day:
+                server.anniversary_game(c,players[1:],'normal')
+                server.anniversary_game(c,players,'resign')
+                self.assertEqual(server.anniversary_status(c,uid)['played'],0)
+                for _ in range(7): server.anniversary_game(c,players,'normal')
+                c.commit()
+                self.assertTrue(c.execute("SELECT 1 FROM effects WHERE user_id=? AND effect='彩带'",(uid,)).fetchone())
+                self.assertEqual(server.claim_anniversary(uid),140)
+                with self.assertRaises(server.RuleError): server.claim_anniversary(uid)
+                for _ in range(8): server.anniversary_game(c,players,'normal')
+                c.commit()
+                self.assertTrue(c.execute("SELECT 1 FROM title_grants WHERE user_id=? AND title='五年的陪伴'",(uid,)).fetchone())
+                self.assertEqual(server.claim_anniversary(uid),160)
+                self.assertEqual(c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0],before+300)
+                server.anniversary_game(c,players,'normal')
+                c.commit()
+                day.return_value=date(2027,2,18)
+                server.anniversary_game(c,players,'normal')
+                self.assertEqual(server.anniversary_status(c,uid)['played'],16)
+                with self.assertRaises(server.RuleError): server.claim_anniversary(uid)
+
+    def test_rating_floor_in_balance_and_history(self):
+        code=self.new_room()
+        self.request(self.clients[0],'start',{})
+        room=server.ROOMS[code]
+        g=room['game']
+        g.phase='over';g.winner=[0]
+        with server.db() as source, server.sqlite3.connect(':memory:') as db:
+            source.backup(db)
+            for p,balance in zip(room['players'],[100,7,0]):
+                db.execute('UPDATE users SET points=? WHERE id=?',(balance,p['id']))
+            with patch.object(server,'db',return_value=db),patch.object(server.STATS,'finish'):
+                server.persist_result(room)
+            for p,points,delta in zip(room['players'],[124,0,0],[24,-7,0]):
+                self.assertEqual(db.execute('SELECT points FROM users WHERE id=?',(p['id'],)).fetchone()[0],points)
+                self.assertEqual(db.execute('SELECT delta FROM rating_events WHERE result_id=? AND user_id=?',(room['matchId'],p['id'])).fetchone()[0],delta)
+
+    def test_bot_delay_and_human_plays_during_voice(self):
+        code=self.new_room('basic',4)
+        self.request(self.clients[0],'start',{})
+        room=server.ROOMS[code]
+        g=room['game']
+        g.phase='play';g.turn=0
+        g.hands=[[dict(id=str(i),rank=4+i,suit='H'),dict(id='x'+str(i),rank=10+i,suit='S')] for i in range(4)]
+        room['players'][0]['audioEnabled']=True
+        server.queue_audio(room,[{'voice':'pass'}])
+        for seat in (0,1):
+            self.assertTrue(server.audio_waiting(room))
+            server.perform_game_action(room,seat,dict(action='play',ids=[str(seat)]))
+        self.assertGreaterEqual(len(room['audioQueue']),2)
+        with patch.object(server.time,'monotonic',return_value=10) as clock:
+            self.assertFalse(server.bot_ready(room))
+            clock.return_value=10.9
+            self.assertFalse(server.bot_ready(room))
+            clock.return_value=11
+            self.assertTrue(server.bot_ready(room))
 
     def test_all_human_result_and_idempotency(self):
         code=self.new_room('standard',4)

@@ -50,7 +50,9 @@ def initialize():
         c.executescript('''
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, salt TEXT NOT NULL, password TEXT NOT NULL, points INTEGER NOT NULL DEFAULT 1000, wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS anniversary_progress(user_id INTEGER PRIMARY KEY REFERENCES users(id), played INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS daily_checkins(user_id INTEGER PRIMARY KEY REFERENCES users(id), day TEXT NOT NULL, streak INTEGER NOT NULL, reward INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS effects(user_id INTEGER REFERENCES users(id), effect TEXT NOT NULL, equipped INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,effect));
         CREATE TABLE IF NOT EXISTS title_grants(user_id INTEGER REFERENCES users(id), title TEXT NOT NULL, PRIMARY KEY(user_id,title));
         CREATE TABLE IF NOT EXISTS disabled_skills(skill TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
@@ -69,10 +71,16 @@ def checkin_day():
     return datetime.now(timezone(timedelta(hours=8))).date()
 
 
+RETURN_BONUS = 100
+
 def checkin_status(row, today):
     checked = row is not None and row['day'] == today.isoformat()
     current = row is not None and row['day'] >= (today - timedelta(days=1)).isoformat()
-    return dict(checked=checked, streak=row['streak'] if current else 0, reward=row['reward'] if checked else 0)
+    status = dict(checked=checked, streak=row['streak'] if current else 0, reward=row['reward'] if checked else 0)
+    # Seven whole missed dates between the two check-ins.
+    if row and row['day'] <= (today - timedelta(days=8)).isoformat():
+        status['returnBonus'] = RETURN_BONUS
+    return status
 
 
 def daily_checkin(uid):
@@ -83,29 +91,56 @@ def daily_checkin(uid):
         status = checkin_status(row, today)
         if status['checked']: return status
         streak = status['streak'] + 1
-        reward = (10 + secrets.randbelow(21)) * (2 if streak >= 7 else 1)
+        reward = (30 + secrets.randbelow(31)) * (2 if streak >= 7 else 1)
+        reward += status.get('returnBonus', 0)
         c.execute("""INSERT INTO daily_checkins VALUES(?,?,?,?)
                      ON CONFLICT(user_id) DO UPDATE SET day=excluded.day, streak=excluded.streak, reward=excluded.reward""",
                   (uid, today.isoformat(), streak, reward))
         c.execute('UPDATE users SET points=points+? WHERE id=?', (reward, uid))
-        return dict(checked=True, streak=streak, reward=reward)
+        return dict(status, checked=True, streak=streak, reward=reward)
 
 
 DISABLED = set()
-TITLES = [(0, '墨线新秀'), (1100, '银笔高手'), (1400, '黑金大师'), (1800, '牌桌宗师'), (2400, '无冕传奇')]
+SHOP = {
+    'effects': {'星芒绽放': 1500, '碧波涟漪': 1500, '红枫飞舞': 1500, '彩带': None},
+    'titles': {'银笔高手': 1100, '黑金大师': 1400, '牌桌宗师': 1800, '无冕传奇': 2400},
+}
 
-def rank(points):
-    return next(name for minimum,name in reversed(TITLES) if points >= minimum or not minimum)
+def shop_action(uid, body):
+    group, item, action = (body.get(k) for k in ('group','item','action'))
+    if not isinstance(group,str) or not isinstance(item,str) or group not in SHOP:
+        raise RuleError('商品不存在。')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        effects = group == 'effects'
+        query = 'SELECT effect FROM effects WHERE user_id=?' if effects else 'SELECT title FROM title_grants WHERE user_id=?'
+        owned = (not effects and item == '墨线新秀') or any(row[0] == item for row in c.execute(query,(uid,)))
+        if action == 'buy':
+            if owned: raise RuleError('已拥有该商品。')
+            price = SHOP[group].get(item)
+            if price is None: raise RuleError('该商品不可购买。')
+            if not c.execute('UPDATE users SET points=points-? WHERE id=? AND points>=?',(price,uid,price)).rowcount:
+                raise RuleError('积分不足。')
+            c.execute('INSERT INTO effects(user_id,effect) VALUES(?,?)' if effects else 'INSERT INTO title_grants VALUES(?,?)',(uid,item))
+        elif action in ('equip','remove') and owned:
+            if effects:
+                c.execute('UPDATE effects SET equipped=(effect=?) WHERE user_id=?',(item if action=='equip' else '',uid))
+            else:
+                c.execute('UPDATE users SET title=? WHERE id=?',(item if action=='equip' else '',uid))
+        else: raise RuleError('请先购买该商品。')
 
 def user_view(row, private=False):
-    titles = [name for minimum,name in TITLES if not minimum or row['points'] >= minimum]
+    titles = ['墨线新秀']
     selected = row['title'] if 'title' in row.keys() else ''
     if private or selected:
         with db() as c:
+            if private:
+                catalog = [r[0] for r in c.execute('SELECT DISTINCT title FROM title_grants ORDER BY title')]
+                effects = {r[0]:r[1] for r in c.execute('SELECT effect,equipped FROM effects WHERE user_id=?',(row['id'],))}
             titles.extend(t for t, in c.execute('SELECT title FROM title_grants WHERE user_id=?', (row['id'],)) if t not in titles)
     selected = selected if selected in titles else ''
-    data = dict(id=row['id'], name=row['username'], points=row['points'], rank=selected or rank(row['points']), wins=row['wins'], games=row['games'])
-    if private: data.update(titles=titles, title=selected, autoTitle=rank(row['points']))
+    data = dict(id=row['id'], name=row['username'], points=row['points'], rank=selected, wins=row['wins'], games=row['games'])
+    if private: data.update(titleCatalog=catalog, titles=titles, title=selected, effects=list(effects), effect=next((e for e in effects if effects[e]),''))
     return data
 
 def skill_admin(user):
@@ -123,6 +158,35 @@ def clear_disabled(room):
         for field in ('skill','botSkill'):
             if p.get(field) in DISABLED: p.pop(field, None)
 
+ANNIVERSARY_END = datetime(2027, 2, 17).date()
+
+def anniversary_status(c, uid):
+    row = c.execute('SELECT played,claimed FROM anniversary_progress WHERE user_id=?',(uid,)).fetchone()
+    played, claimed = row or (0,0)
+    active = checkin_day() <= ANNIVERSARY_END
+    return dict(active=active, played=played, claimed=claimed, available=(played-claimed)*20 if active else 0)
+
+def anniversary_game(c, players, reason):
+    if reason != 'normal' or checkin_day() > ANNIVERSARY_END: return
+    for uid in {p['id'] for p in players if not p.get('bot') and not p.get('departed')}:
+        c.execute('''INSERT INTO anniversary_progress(user_id,played) VALUES(?,1)
+                     ON CONFLICT(user_id) DO UPDATE SET played=played+1''',(uid,))
+        played = c.execute('SELECT played FROM anniversary_progress WHERE user_id=?',(uid,)).fetchone()[0]
+        if played == 7:
+            c.execute("INSERT OR IGNORE INTO effects(user_id,effect) VALUES(?,'彩带')",(uid,))
+        if played == 15:
+            c.execute("INSERT OR IGNORE INTO title_grants VALUES(?,'五年的陪伴')",(uid,))
+
+def claim_anniversary(uid):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        status = anniversary_status(c,uid)
+        if not status['active']: raise RuleError('活动已结束。')
+        if not status['available']: raise RuleError('暂无可领取积分。')
+        c.execute('UPDATE anniversary_progress SET claimed=played WHERE user_id=?',(uid,))
+        c.execute('UPDATE users SET points=points+? WHERE id=?',(status['available'],uid))
+        return status['available']
+
 def persist_result(room, reason='normal'):
     g = room['game']
     if g.phase != 'over' or room.get('settled'): return
@@ -131,10 +195,13 @@ def persist_result(room, reason='normal'):
     delta = 24 if g.mode == 'landlord' else 20
     with db() as c:
         c.execute('INSERT INTO results VALUES(?,?,?,?,?)', (room['matchId'], room['code'], g.mode, json.dumps({'winner': g.winner, 'rated': rated, 'order': g.finished}), int(time.time())))
+        anniversary_game(c, room['players'], reason)
         if rated:
             for seat, player in enumerate(room['players']):
                 won = seat in g.winner
-                change = delta if won else -delta
+                balance = c.execute('SELECT points FROM users WHERE id=?',(player['id'],)).fetchone()[0]
+                change = delta if won else -min(delta,max(0,balance))
+                room.setdefault('ratingChanges',{})[player['id']] = change
                 c.execute('UPDATE users SET points = MAX(0,points+?), games=games+1, wins=wins+? WHERE id=?', (change, int(won), player['id']))
                 c.execute('INSERT INTO rating_events VALUES(?,?,?)', (room['matchId'], player['id'], change))
     STATS.finish(room, 'completed', reason)
@@ -320,6 +387,8 @@ def perform_game_action(room, seat, move):
         key = kind + '-' + str(printed_rank(play['ranks'][0])) if kind in ('单张', '对子') else kind
         if kind == '死点': key = '点'
         if '张飞机' in kind: key = '飞机带对' if kind.endswith('对') else '飞机带单' if '带' in kind else '飞机'
+        if g.mode == 'conveyor' and g.core.skills[play['seat']] == 'twins':
+            items.append({'text':g.core.name(play['seat'])+'出牌'})
         items += [{'effect': 'play'}, {'voice': key}]
     elif action not in silent_requests:
         items.append({'voice': labels.get(action, action)})
@@ -388,6 +457,12 @@ def room_view(room, uid):
         owns_response = bool(responder and responder[0] == seat)
         game = g.view(seat, priority_actor=responder[1] if owns_response else None) if g.mode == 'conveyor' else g.view(seat)
         core = g.core if g.mode == 'conveyor' else g
+        if g.phase == 'over' and room.get('rated') and not spectator:
+            game['ratingChange'] = room.get('ratingChanges',{}).get(uid)
+        if core.last_voice_play:
+            actor = core.last_voice_play['seat']
+            owner = core.owners[actor] if g.mode == 'conveyor' else actor
+            game['playEffect'] = room.get('playEffects',{}).get(room['players'][owner]['id'])
         shown = room.get('shownSeats', ()) if room.get('shownMatch') == room.get('matchId') else ()
         watching = finished_watch or (spectator and room['options'].get('allowSpectators') and not room.get('single'))
         game['publicHands'] = core.public_hands(None if watching else shown)
@@ -516,9 +591,16 @@ def update_autoplay(room):
     for seat, since in room['idleWait'].items():
         if now - since >= 60: take_over(seat)
 
+def bot_ready(room):
+    key = (room.get('matchId'), room['revision'])
+    if room.get('botTurnKey') != key:
+        room['botTurnKey'] = key
+        room['botReadyAt'] = time.monotonic() + 1
+    return time.monotonic() >= room['botReadyAt']
+
 def bot_loop():
     while True:
-        time.sleep(.9)
+        time.sleep(.2 if ROOMS else .9)
         with LOCK:
             for room in list(ROOMS.values()):
                 g = room.get('game')
@@ -527,6 +609,7 @@ def bot_loop():
                 opening_key = opening['key'] if opening else None
                 update_autoplay(room)
                 update_priority_clock(room)
+                waiting_for_bot = g.phase == 'play' and not bot_ready(room)
                 selecting = g.mode == 'conveyor' and g.phase == 'draft' and not g.core.pending
                 if not opening_key and room['code'] in BOT_BUSY or not selecting and audio_waiting(room): continue
                 clock = room.get('priorityClock') if not (g.mode == 'conveyor' and g.core.pending) else None
@@ -546,6 +629,7 @@ def bot_loop():
                     p = room['players'][seat]
                     if responder and responder[0] != seat: continue
                     if not (p.get('bot') or p.get('autoplay')): continue
+                    if waiting_for_bot and p.get('bot'): continue
                     job = (room['code'], opening_key, seat) if opening_key else room['code']
                     if job in BOT_BUSY: continue
                     move = g.bot_action(seat)
@@ -611,8 +695,9 @@ class Handler(BaseHTTPRequestHandler):
                         if room and not room['options'].get('allowSpectators'): room = None
                         if not room: WATCHING.pop(user['id'], None)
                     with db() as c:
+                        anniversary = anniversary_status(c,user['id'])
                         checkin = checkin_status(c.execute('SELECT * FROM daily_checkins WHERE user_id=?', (user['id'],)).fetchone(), checkin_day())
-                    return self.respond({'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
+                    return self.respond({'anniversary': anniversary, 'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'shop': SHOP, 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
                 if not user: return self.respond({'error': '请先登录。'}, 401)
                 if path == '/api/leaderboard':
                     target = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('roomPlayer')
@@ -699,6 +784,11 @@ class Handler(BaseHTTPRequestHandler):
         if not user: return self.respond({'error': '请先登录。'}, 401)
         uid = user['id']
         if path != '/api/play-preview' and self.headers.get('X-Poker-Audio') != '0': STATS.activity(uid)
+        if path == '/api/shop':
+            shop_action(uid,b)
+            return self.respond({'ok':True})
+        if path == '/api/anniversary-claim':
+            return self.respond({'reward':claim_anniversary(uid)})
         if path == '/api/checkin':
             return self.respond({'checkin': daily_checkin(uid)})
         if path == '/api/logout':
@@ -747,7 +837,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(current, str) or not secrets.compare_digest(user['password'], hashlib.pbkdf2_hmac('sha256', current.encode(), bytes.fromhex(user['salt']), 600000).hex()): raise RuleError('当前密码不正确。')
             name, password = b.get('name', user['username']), b.get('newPassword', '')
             if not isinstance(name, str) or not isinstance(password, str): raise RuleError('账号信息格式无效。')
-            title = b.get('title', user['title'])
+            title = b.get('title', user_view(user, True)['title'])
             if title != '' and title not in user_view(user, True)['titles']: raise RuleError('尚未获得该称号。')
             name = name.strip()
             if not 2 <= len(name) <= 18 or any(ord(c) < 32 for c in name): raise RuleError('昵称为2–18个字符，不含控制字符。')
@@ -816,6 +906,9 @@ class Handler(BaseHTTPRequestHandler):
                 room['game'].finish_setup()
                 room.pop('idleWait', None)
                 room.pop('modelSessions', None)
+                with db() as c:
+                    room['playEffects'] = {p['id']: row[0] for p in room['players'] if not p.get('bot')
+                        if (row := c.execute('SELECT effect FROM effects WHERE user_id=? AND equipped=1',(p['id'],)).fetchone())}
                 room['settled'] = False; room['matchId'] = secrets.token_hex(16)
                 STATS.start(room)
                 room.pop('audioEvent', None); room.pop('audioQueue', None)
@@ -978,6 +1071,9 @@ class Handler(BaseHTTPRequestHandler):
                 room.pop('modelSessions', None)
                 room.pop('openingVoices', None)
                 room.pop('finishedWatch', None)
+                with db() as c:
+                    room['playEffects'] = {p['id']: row[0] for p in room['players'] if not p.get('bot')
+                        if (row := c.execute('SELECT effect FROM effects WHERE user_id=? AND equipped=1',(p['id'],)).fetchone())}
                 room['settled'] = False; room['matchId'] = secrets.token_hex(16)
                 STATS.start(room)
                 room.pop('audioEvent', None); room.pop('audioQueue', None)

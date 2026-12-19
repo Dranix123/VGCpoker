@@ -468,6 +468,18 @@ class Rules(unittest.TestCase):
             chosen=cards([6]*5+[8,8,8,9],prefix='a')+cards([14],'S','w')
             self.assertTrue(any(c['kind']=='六带四' for c in interpretations(chosen,mode,3)))
 
+    def test_repeated_wing_pairs_and_default_pair_priority(self):
+        for mode in ('standard','trio'):
+            for ranks, label in (([6]*6+[17]*4+[7]*4,'六带四对'),([6]*4+[14]*2,'四带一对'),
+                                 ([6]*6+[7]*2+[8]*2,'六带两对'),([6]*4+[7]*4,'四带两对'),
+                                 ([6]*6+[7]*4,'六带两对'),([6]*6+[16,17]+[7]*4,'六带三对')):
+                g=table(mode)
+                g.hands[0]=cards(ranks)
+                self.assertEqual(g.validate_play(0,g.hands[0])[0]['kind'],label)
+                self.assertTrue(any(m['n']==len(ranks) and m['label']==label for m in g.candidates(0)))
+            self.assertEqual(classify([6]*3+[7]*3+[9]*4,mode)['kind'],'飞机带对')
+            self.assertIsNone(classify([6]*4+[7]*3+[8],mode))
+
     def test_pairs_can_follow_carried_singles_when_counted_as_single_cards(self):
         for mode in ('standard','trio'):
             g=table(mode);seat=1
