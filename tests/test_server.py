@@ -102,6 +102,130 @@ class ServerIntegration(unittest.TestCase):
                 db.execute('DELETE FROM title_grants WHERE user_id=?',(uid,))
                 db.execute("UPDATE users SET points=?,title='' WHERE id=?",(old,uid))
 
+    def test_campaign_independent_tiers(self):
+        uid=self.users[1]['id']
+        admin={'id':self.users[0]['id'],'can_playtest':1}
+        body=dict(name='跨年',deadline='2099-01-01T00:00',modes=['conveyor','standard110'])
+        tiers=[dict(kind='points',goal='games',target=1,repeat=True,reward=20),
+               dict(kind='points',goal='wins',target=1,repeat=True,reward=30),
+               dict(kind='points',goal='games',target=2,reward=100),
+               dict(kind='titles',goal='wins',target=1,reward='2027跨年纪念'),
+               dict(kind='effects',goal='games',target=3,reward='彩带')]
+        for bad in [dict(tiers[3],repeat=True),dict(tiers[3],reward='随便写'),dict(tiers[4],repeat=True,target=1)]:
+            with self.assertRaises(server.RuleError):
+                server.create_campaign(admin,dict(body,tiers=[bad]))
+        key=server.create_campaign(admin,dict(body,tiers=tiers))
+        game=unittest.mock.Mock(mode='standard',winner=[1])
+        room=dict(game=game,players=[dict(id=uid),dict(bot=True)])
+        with server.db() as c:
+            old=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+        try:
+            with server.db() as c:
+                server.campaign_game(c,dict(room,players=[dict(bot=True)]),'normal')
+                server.campaign_game(c,dict(room,options={'dlc':True}),'normal')
+                server.campaign_game(c,room,'normal')
+                game.mode='conveyor'
+                game.winner=[0]
+                server.campaign_game(c,room,'normal')
+                items=server.campaign_list(c,uid)[0]['tiers']
+                self.assertEqual([t['available'] for t in items],[40,30,100,0,0])
+                self.assertEqual([t['claimed'] for t in items],[0,0,0,1,0])
+                self.assertTrue(c.execute("SELECT 1 FROM title_grants WHERE user_id=? AND title='2027跨年纪念'",(uid,)).fetchone())
+            for slot in range(3):
+                server.claim_campaign(uid,key,slot)
+                with self.assertRaises(server.RuleError): server.claim_campaign(uid,key,slot)
+            with server.db() as c:
+                server.campaign_game(c,room,'normal')
+                self.assertTrue(c.execute("SELECT 1 FROM effects WHERE user_id=? AND effect='彩带'",(uid,)).fetchone())
+                self.assertEqual([t['available'] for t in server.campaign_list(c,uid)[0]['tiers']],[20,30,0,0,0])
+                self.assertEqual(c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0],old+170)
+        finally:
+            with server.db() as c:
+                c.execute('DELETE FROM reward_progress WHERE campaign=?',(key,))
+                c.execute('DELETE FROM campaigns WHERE id=?',(key,))
+                c.execute("DELETE FROM title_grants WHERE user_id=? AND title='2027跨年纪念'",(uid,))
+                c.execute("DELETE FROM effects WHERE user_id=? AND effect='彩带'",(uid,))
+                c.execute('UPDATE users SET points=? WHERE id=?',(old,uid))
+
+    def test_campaign_creation_progress_rewards_and_deadline(self):
+        admin,player=self.clients[:2]
+        aid,uid=[u['id'] for u in self.users[:2]]
+        body=dict(name='挑战',goal='wins',target=2,mode='basic',kind='points',reward='88',deadline='2099-02-17T18:30')
+        def create(**changes):
+            return self.request(admin,'campaign-create',{**body,**changes})
+        def claim(key):
+            return self.request(player,'campaign-claim',dict(id=key))[0]
+        self.assertEqual(create()[0],400)
+        with server.db() as c:
+            old=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+            c.execute('INSERT INTO playtest_access(user_id) VALUES (?)',(aid,))
+        try:
+            for change in [dict(deadline=''),dict(deadline='2000-01-01T00:00'),dict(mode='bad'),dict(target=0),dict(kind='effects')]:
+                self.assertEqual(create(**change)[0],400)
+            self.assertEqual(create(rewards={})[0],400)
+            self.assertEqual(create(modes=['basic','bad'])[0],400)
+            self.assertEqual(create(rewards={'points':80,'effects':'bad'})[0],400)
+            bundle=create(modes=['conveyor','standard110'],goal='games',rewards={'points':12,'effects':'红枫飞舞','titles':'2027跨年纪念'})[1]['id']
+            wins=create()[1]['id']
+            title=create(kind='titles',reward='五年的陪伴',goal='games',mode='')[1]['id']
+            effect=create(kind='effects',reward='彩带',target=1)[1]['id']
+            self.assertEqual(claim(wins),400)
+            game=unittest.mock.Mock(mode='standard',winner=[0])
+            room=dict(game=game,players=[dict(id=uid),dict(bot=True)])
+            with server.db() as c:
+                server.campaign_game(c,room,'normal')
+                game.mode='basic';game.winner=[1]
+                server.campaign_game(c,room,'normal')
+                server.campaign_game(c,room,'resign')
+            self.assertEqual(claim(bundle),400)
+            with server.db() as c:
+                game.mode='standard'
+                server.campaign_game(c,dict(room,options={'dlc':True}),'normal')
+            self.assertEqual(claim(bundle),400)
+            with server.db() as c:
+                game.mode='conveyor'
+                server.campaign_game(c,room,'normal')
+            game.mode='basic'
+            self.assertEqual(claim(bundle),200)
+            self.assertEqual(claim(bundle),400)
+            self.assertEqual(claim(title),200)
+            self.assertEqual(claim(effect),400)
+            game.winner=[0]
+            with server.db() as c:
+                for _ in range(3):server.campaign_game(c,room,'normal')
+            view=self.request(player,'state')[1]
+            self.assertEqual(view['campaigns'][0]['deadline'],'2099-02-17 18:30')
+            self.assertIn('五年的陪伴',view['user']['titles'])
+            self.assertEqual(claim(wins),200)
+            self.assertEqual(claim(wins),400)
+            self.assertEqual(claim(effect),200)
+            view=self.request(player,'state')[1]
+            self.assertIn('彩带',view['user']['effects'])
+            self.assertEqual(self.request(player,'campaign-delete',dict(id=bundle))[0],400)
+            self.assertEqual(self.request(admin,'campaign-delete',dict(id=bundle))[0],200)
+            self.assertEqual(self.request(admin,'campaign-delete',dict(id=0))[0],200)
+            view=self.request(player,'state')[1]
+            self.assertTrue(view['anniversary']['deleted'])
+            self.assertNotIn(bundle,[x['id'] for x in view['campaigns']])
+            self.assertEqual(claim(bundle),400)
+            self.assertEqual(view['user']['points'],old+100)
+            self.assertIn('2027跨年纪念',view['user']['titles'])
+            self.assertIn('红枫飞舞',view['user']['effects'])
+            with server.db() as c:
+                end=c.execute('SELECT deadline FROM campaigns WHERE id=?',(wins,)).fetchone()[0]
+                self.assertEqual(server.datetime.fromtimestamp(end,server.timezone.utc).hour,10)
+                with patch.object(server.time,'time',return_value=end):
+                    self.assertFalse(server.campaign_list(c,uid)[0]['active'])
+        finally:
+            with server.db() as c:
+                c.execute('DELETE FROM deleted_campaigns')
+                c.execute('DELETE FROM campaign_progress')
+                c.execute('DELETE FROM campaigns')
+                c.execute('DELETE FROM playtest_access WHERE user_id=?',(aid,))
+                c.execute("DELETE FROM title_grants WHERE user_id=? AND title IN ('五年的陪伴','2027跨年纪念')",(uid,))
+                c.execute("DELETE FROM effects WHERE user_id=? AND effect IN ('彩带','红枫飞舞')",(uid,))
+                c.execute('UPDATE users SET points=? WHERE id=?',(old,uid))
+
     def test_admin_skill_toggle(self):
         client,guest=self.clients[:2]
         uid=self.users[0]['id']

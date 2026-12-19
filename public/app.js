@@ -168,7 +168,7 @@ function render() {
   const roomKey=live?{...r,audioWaiting:undefined,audioEvent:undefined,game:{
     ...g,autoPassSeconds:undefined,priorityClock:g.priorityClock&&{mine:g.priorityClock.mine}
   }}:r;
-  const key = JSON.stringify([u,roomKey,screen,settingsTab,state.checkin,state.anniversary,state.preferences,state.features?.playtest,state.features?.skillAdmin,state.features?.conveyorSkills?.filter(s=>s.disabled),screen==='create'?state.matchCounts:null]);
+  const key = JSON.stringify([u,roomKey,screen,settingsTab,state.checkin,state.anniversary,state.campaigns,state.preferences,state.features?.playtest,state.features?.skillAdmin,state.features?.conveyorSkills?.filter(s=>s.disabled),screen==='create'?state.matchCounts:null]);
   if(key===renderedKey){
     if(live){
       const clock=$('.priority-clock');
@@ -242,16 +242,21 @@ function shopScreen(equipment=false){
  if(!u)return lobby();
  const shelf=(group,heading)=>{
   const catalog=state.features.shop[group];
-  const names=new Set([...u[group],...Object.keys(catalog),...(group==='titles'?['墨线新秀','早期测试者','VGC缔造者','五年的陪伴',...(u.titleCatalog||[])]:[])]);
-  const items=equipment?[...names].map(name=>[name,null]):Object.entries(catalog);
+  const names=new Set([...u[group],...Object.keys(catalog),...(group==='titles'?['墨线新秀','五年的陪伴',...(u.titleCatalog||[]).filter(t=>!['早期测试者','管理员'].includes(t))]:[])]);
+  if(group==='titles')names.delete('VGC缔造者');
+  const items=equipment?[...names].map(name=>[name,catalog[name]]):Object.entries(catalog);
   return `<section><h2>${heading}</h2><div class="shop-grid">${items.map(([name,price])=>{
    const fx=group==='effects',owned=u[group].includes(name),active=(fx?u.effect:u.title)===name;
-   const status=equipment?(active?'已装备':owned?'已拥有':'未拥有'):owned?'已拥有':price==null?'仅展示':price+' 积分';
+   const milestone=fx&&name==='彩带'?7:!fx&&name==='五年的陪伴'?15:0;
+   const activity=state.campaigns?.find(c=>c.active&&c.tiers?.some(t=>t.kind===group&&t.reward===name));
+   const source=activity?'活动 · '+activity.name:name==='2027跨年纪念'?'活动奖励':milestone?(state.anniversary?.active===false?'五周年预热 · 活动已结束':'五周年预热 · 完成 '+milestone+' 场对局')
+    :typeof price==='number'?'商城购买 · '+price+' 积分':name==='墨线新秀'?'注册即得':'服务器发放';
+   const status=equipment?(active?'已装备':owned?'已拥有':source):price==null?source:owned?'已拥有':price+' 积分';
    const action=equipment?(owned?(active?'remove':'equip'):''):owned||price==null?'':'buy';
    const short=action==='buy'&&u.points<price;
    return `<article class="shop-item" data-state="${equipment?(active?'equipped':owned?'owned':'locked'):'store'}" data-group="${group}" data-item="${esc(name)}">
     <div class="shop-art" aria-hidden="true">${shopArt[name]||'✧'}</div>
-    <strong>${esc(name)}</strong><small>${status}</small>
+    <strong>${esc(name)}</strong><small>${esc(status)}</small>
     <div>${fx?'<button class="text-button" data-action="preview-shop">预览</button>':''}
     ${action?`<button class="secondary" data-action="shop-item" data-operation="${action}" ${short?'disabled':''}>${equipment?(active?'卸下':'装备'):short?'积分不足':'购买'}</button>`:''}</div>
    </article>`;
@@ -283,13 +288,67 @@ function playCosmetic(name,target){
  }
  setTimeout(()=>layer.remove(),1400);
 }
+const eventModes={standard110:'标准 110 张',standard150:'标准 150 张（DLC）',conveyor:'传送带',trio:'三人版',basic:'经典414',landlord:'经典斗地主'};
+function rewardEditor(kind){
+ const points=kind==='points',fx=kind==='effects';
+ const choices=fx?Object.keys(state.features.shop.effects):state.user.titleCatalog||[];
+ return `<fieldset data-tier="${kind}"><legend>${points?'积分':fx?'出牌特效':'称号'}</legend>
+ <label>${points?'奖励积分<input name="reward" type="number" required min="1" max="1000000" value="20">':
+ '选择奖励<select name="reward" required>'+choices.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('')+'</select>'}</label>
+ <div class="campaign-pair"><label>发放条件<select name="rule">
+ ${points?'<option value="each-games">单局游戏</option><option value="each-wins">单局胜利</option>':''}
+ <option value="once-games">里程碑 · 游戏场次</option><option value="once-wins">里程碑 · 胜场数</option></select></label>
+ <label ${points?'hidden':''}>目标场次<input name="target" type="number" min="1" max="1000000" required value="1" ${points?'disabled':''}></label></div>
+ <button type="button" class="text-button" data-action="remove-tier">移除此奖励</button></fieldset>`;
+}
+function campaignForm(){
+ return `<h2>创建活动</h2><form class="form" id="campaign-form">
+ <label>活动名称<input name="name" required maxlength="50" placeholder="例如 周末挑战"></label>
+ <label>截止时间（北京时间 UTC+8）<input name="deadline" type="datetime-local" required></label>
+ <fieldset><legend>模式要求 · 多选，不勾选则不限模式</legend><div class="campaign-pair">
+ ${Object.entries(eventModes).map(([id,t])=>`<label class="checkbox"><input type="checkbox" name="mode" value="${id}">${esc(t)}</label>`).join('')}</div></fieldset>
+ <div class="reward-list">${rewardEditor('points')}</div>
+ <div class="tier-actions">${['积分','特效','称号'].map((label,i)=>`<button type="button" class="secondary" data-action="add-tier" data-kind="${['points','effects','titles'][i]}">＋ ${label}</button>`).join('')}</div>
+ <p class="form-note">至少一名真人参与的正常对局计入进度。各项奖励独立累计，特效和称号达标自动解锁，积分请在截止前领取。</p>
+ <p class="form-error" role="alert"></p><div class="phase-actions"><button type="button" class="secondary" data-action="close">取消</button><button type="submit" class="primary">发布活动</button></div></form>`;
+}
+document.addEventListener('change',e=>{
+ if(!e.target.matches('#campaign-form [name=rule]'))return;
+ const input=e.target.closest('[data-tier]').querySelector('[name=target]');
+ input.disabled=input.parentElement.hidden=e.target.value.startsWith('each-');
+});
+function tierView(c,t,i){
+ const goal=t.goal==='wins'?'获胜':'完成',points=t.kind==='points';
+ const reward=points?t.reward+' 积分':(t.kind==='effects'?'出牌特效 · ':'称号 · ')+t.reward;
+ const condition=t.repeat?'每'+goal+' 1 场 · 已'+goal+' '+t.progress+' 场':goal+' '+t.target+' 场 · '+t.progress+' / '+t.target;
+ const label=!c.active?'已结束':t.available?'领取 '+t.available+' 积分':t.repeat?'暂无可领积分':'还需'+goal+(t.target-t.progress)+'场';
+ return `<div class="event-content event-claim"><div><strong>${esc(reward)}</strong><p>${condition}</p>
+ ${t.repeat?'':`<progress value="${t.progress}" max="${t.target}" aria-label="奖励进度"></progress>`}</div>
+ ${!t.repeat&&t.claimed?(points?'已领取':'已解锁'):points?`<button class="primary" data-action="campaign-claim" data-id="${c.id}" data-slot="${i}" ${c.active&&t.available?'':'disabled'}>${label}</button>`:c.active?'达标自动解锁':'已结束'}</div>`;
+}
 function eventsScreen(){
  const a=state.anniversary;
  if(!state.user||!a)return lobby();
+ const remove=id=>state.features?.skillAdmin?`<button class="text-button remove-event" data-action="campaign-delete" data-id="${id}">删除活动</button>`:'';
+ const campaigns=(state.campaigns||[]).map(c=>{
+  const modes=c.modes?.length?c.modes.map(id=>eventModes[id]||names[id]).join(' / '):names[c.mode]||'不限模式';
+  if(c.tiers)return `<section class="anniversary custom-event"><header><small>${c.active?'进行中':'已结束'} · 北京时间 ${esc(c.deadline)} 截止</small>
+   <h2>${esc(c.name)}</h2>${esc(modes)} · 至少一名真人参与，正常完成对局</header>
+   ${c.tiers.map((t,i)=>tierView(c,t,i)).join('')}${remove(c.id)}</section>`;
+  const ready=c.active&&!c.claimed&&c.progress>=c.target;
+  const goal=c.goal==='wins'?'获胜':'完成';
+  const reward=Object.entries(c.rewards||{[c.kind]:c.reward}).map(([k,v])=>k==='points'?v+' 积分':(k==='effects'?'出牌特效 · ':'称号 · ')+v).join(' ＋ ');
+  return `<section class="anniversary"><header><small>${c.active?'进行中':'已结束'} · 北京时间 ${esc(c.deadline)} 截止</small>
+   <h2>${esc(c.name)}</h2><div>${esc(modes)} · ${goal} ${c.target} 场　<b>${c.progress}</b> / ${c.target}</div>
+   <progress value="${c.progress}" max="${c.target}" aria-label="活动进度"></progress></header>
+   <div class="event-content event-claim"><div><strong>${esc(reward)}</strong><p>正常完成对局后累计，截止前每人限领一次。</p></div>
+   <button class="primary" data-action="campaign-claim" data-id="${c.id}" ${ready?'':'disabled'}>${c.claimed?'已领取':!c.active?'已结束':ready?'领取奖励':'还需'+goal+(c.target-c.progress)+'场'}</button></div>${remove(c.id)}</section>`;
+ }).join('');
  const unlock=(n,name)=>`<article><small>累计 ${n} 场</small><strong>${name}</strong><span>${a.played>=n?'已解锁':a.active?'还差 '+(n-a.played)+' 场':'未解锁'}</span></article>`;
  return `<div class="shop-page events-page">
- <div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>活动</h1><strong>余额 ${state.user.points} 积分</strong></div>
- <section class="anniversary"><header><small>${a.active?'进行中':'已结束'} · 北京时间 2027 年 2 月 17 日 23:59 截止</small>
+ <div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>活动</h1><strong>余额 ${state.user.points} 积分</strong>${state.features?.skillAdmin?'<button class="primary" data-action="campaign-create">＋ 创建活动</button>':''}</div>
+ ${campaigns}
+ ${a.deleted?(campaigns?'':'<p>暂无活动</p>'):`<section class="anniversary"><header><small>${a.active?'进行中':'已结束'} · 北京时间 2027 年 2 月 17 日 23:59 截止</small>
  <h2>Fieldlark Group五周年预热</h2><div>累计完成 <b>${a.played}</b> 场</div>
  <progress value="${Math.min(a.played,15)}" max="15" aria-label="活动解锁进度"></progress></header>
  <div class="event-content"><div class="event-claim"><div><strong>每场 20 积分</strong><p>已领取 ${a.claimed*20} 积分 · 达到 15 场后仍可继续累积</p></div>
@@ -297,11 +356,11 @@ function eventsScreen(){
  <div class="milestones">${unlock(7,'彩带 · 出牌特效')}${unlock(15,'五年的陪伴 · 称号')}</div>
  <p>活动期间，正常完成有真人参与的对局即可计入，包括与 AI 同桌。提前离开或认输不计。积分请在截止前领取。</p>
  <p>达标后奖励自动解锁，活动结束后仍可使用。</p>
- <button class="text-button" data-action="equipment">查看装备 →</button></div></section></div>`;
+ <button class="text-button" data-action="equipment">查看装备 →</button></div>${remove(0)}</section>`}</div>`;
 }
 function lobby() {
   const u=state.user;
-  return `<section class="game-home"><div class="home-copy"><h1 class="home-title">VGC<span>扑克牌俱乐部</span></h1><div class="title-splash">${esc(titleSplash)}</div><div class="main-menu"><button class="main-menu-item" data-action="open-create"><span class="menu-label">多人游戏</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="events"><span class="menu-label">活动${state.anniversary?.available?'<small class="event-dot">可领取</small>':''}</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="shop"><span class="menu-label">商城</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="equipment"><span class="menu-label">装备</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="settings"><span class="menu-label">设置</span><span class="menu-arrow">↗</span></button></div><div class="home-bottom"><span>${u?esc(u.name)+(u.rank?' · '+titleBadge(u.rank):'')+' / '+u.points+' 积分':''}</span><button class="text-button" data-action="${u?'leaderboard':'auth'}">${u?'积分榜':'登录 / 注册'} ↗</button>${u?dailyCheckinButton():''}</div></div><div class="home-scene" aria-hidden="true"><div class="sketch-ring ring-one"></div><div class="sketch-ring ring-two"></div><div class="home-card-fan">${[['4','♣'],['A','♥'],['4','♠'],['A','♦'],['4','♣']].map(([r,s],i)=>`<div class="home-art-card ${s==='♥'||s==='♦'?'red':''}" data-index="${i}"><span>${r}<small>${s}</small></span><b>${s}</b><i>${r}<small>${s}</small></i></div>`).join('')}</div></div></section>`;
+  return `<section class="game-home"><div class="home-copy"><h1 class="home-title">VGC<span>扑克牌俱乐部</span></h1><div class="title-splash">${esc(titleSplash)}</div><div class="main-menu"><button class="main-menu-item" data-action="open-create"><span class="menu-label">多人游戏</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="events"><span class="menu-label">活动${state.anniversary?.available||state.campaigns?.some(c=>c.active&&(c.tiers?c.tiers.some(t=>t.available):!c.claimed&&c.progress>=c.target))?'<small class="event-dot">可领取</small>':''}</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="shop"><span class="menu-label">商城</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="equipment"><span class="menu-label">装备</span><span class="menu-arrow">↗</span></button><button class="main-menu-item" data-action="settings"><span class="menu-label">设置</span><span class="menu-arrow">↗</span></button></div><div class="home-bottom"><span>${u?esc(u.name)+(u.rank?' · '+titleBadge(u.rank):'')+' / '+u.points+' 积分':''}</span><button class="text-button" data-action="${u?'leaderboard':'auth'}">${u?'积分榜':'登录 / 注册'} ↗</button>${u?dailyCheckinButton():''}</div></div><div class="home-scene" aria-hidden="true"><div class="sketch-ring ring-one"></div><div class="sketch-ring ring-two"></div><div class="home-card-fan">${[['4','♣'],['A','♥'],['4','♠'],['A','♦'],['4','♣']].map(([r,s],i)=>`<div class="home-art-card ${s==='♥'||s==='♦'?'red':''}" data-index="${i}"><span>${r}<small>${s}</small></span><b>${s}</b><i>${r}<small>${s}</small></i></div>`).join('')}</div></div></section>`;
 }
 function dailyCheckinButton(){
  const checkin=state.checkin;
@@ -310,7 +369,7 @@ function dailyCheckinButton(){
 }
 function flowScreen(){
  const single=screen==='single';
- return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.0.2','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
+ return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.0.3','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
 }
 function settingsScreen(){
  const u=state.user, pref=state.preferences||{};
@@ -570,7 +629,7 @@ function showRules(){
 }
 function ruleText(type){
  $$('.switch-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.action==='rules-'+type));
- $('#rule-text').innerHTML=type==='classic'?`<h3>三人 · 一副牌</h3><p>每人 17 张，余下 3 张归地主。顺时针轮流叫 1–3 分，只能叫更高的分；叫 3 分立即成为地主。全部不叫时，本实现将最后叫分玩家设为 1 分地主。</p><h3>常见牌型</h3><p>单张、对子、三张、三带一、三带一对、顺子（至少 5 张，不含 2 和王）、连对（至少 3 对）、飞机及带单/带对、四带二、四带两对。飞机的翅膀不能包含机身点数；单翼允许同点。</p><p>相同牌型、相同张数比大小。四张同点炸弹压普通牌；一小王加一大王为最大王炸。点数 3 最小，2 大于 A，大王最大。</p><h3>胜负与积分</h3><p>地主先出完则地主胜，任一农民先出完则两位农民胜。全真人牌桌胜方每人 +24，负方每人 −24，最低 0；有 AI 不结算积分。</p>`:`<h3>标准版与变体</h3><p>标准版四人 110 张：两副牌和两张急牌。对座组队，主牌初始为 3，点数大于 2、小于小王。主牌可按原点数组成顺子、连对和飞机；2 和王不参与连续牌型。</p><p>三人 86 张：去掉两副牌的黑桃 3–K、两张小王和一张急牌，加入一张大王；每人独立争先。基础版四人 54 张：一副牌，三张起炸，顺子至少三张、连对至少两对，不允许任何带牌组合，仅额外支持勾、叉、4A4，同样亮黑桃 3 定先手，不使用升变。</p><p>Fieldlark DLC 额外加入黑桃 A ×5、Delta A ×2、Delta 2–K 各2张、大小王各1张、急牌×7，共额外40张。可在创建标准房间时选择。</p><h3>开局</h3><p>可展示至少六张原生同点牌进行升变，多人升变取自然点数最大的牌为主。全桌共用 10 秒亮牌和升变，倒计时结束自动继续。多人亮黑桃 3 时用猜拳决定先手，每轮共用 10 秒，可同时出拳。无人亮牌时随机选先手。下一局由上一局最先出完者先发牌、先出牌。正常出牌按顺时针轮转。</p><h3>带牌</h3><p>标准版与三人版：N 张同点牌可带 1 至 N−2 个单位（N 至少为 3）。单位按单牌或对子计数。同点对子可以重复携带，大小王也可配对。首出时能全部配对就优先按对子计算，例如 6666AA 为四带一对，6666667777 为六带两对。单牌附件按实际张数计算，允许混合单牌、对子及更多同点牌。例如五带三可带一单加一对，六带四可带两单加一对或一单加三张同点牌；全部对子也可按张数跟单牌附件。附件不能与主组同点。连续两组及以上同样张数的主体也可组成飞机：每组四张可带一或两个单位，每组五张可带一至三个单位，以此类推；各组带牌单位数及类型一致。相同主组张数、附件单位数与单位类型才可比大小。基础版不允许带牌。</p><h3>特殊出牌</h3><p>大小王可压普通点，不能参与其他特殊管牌。</p><table><tr><th>出法</th><th>条件与效果</th></tr><tr><td>叉</td><td>两张同点，管同点单张；叉后只能勾，无人勾则叉牌者继续出牌。</td></tr><tr><td>勾</td><td>一张同点，管叉出的两张牌；勾后可用同点对子再叉，再用同点单牌勾；无人再叉则勾牌者自由出牌。</td></tr><tr><td>点</td><td>一张同点，管非勾叉对子。</td></tr><tr><td>死点</td><td>用同点单张点对 2 或对主牌，取得自由牌权。传送带中，死点者先抽牌，其余玩家自动不出并抽牌，然后由死点者领出。</td></tr><tr><td>压</td><td>普通点之后按出牌顺序响应。轮到自己时，可用一张大王、小王、2 或主牌压点，取得自由牌权。</td></tr><tr><td>死压</td><td>三张同点，管非勾叉对子，直接获牌权。进阶版可用四张同点截获死压牌权。</td></tr><tr><td>回</td><td>同花色单牌管小于 2 的非特殊单牌，每轮一次。进阶版要求相同牌型、张数，主体各点数组的花色构成逐组相同，带牌附件任意；不比较点数。2 和主牌不能作为双方主体。附件仍须符合带牌规则，且不能包含王。</td></tr><tr><td>黑桃 A</td><td>可以作为普通 A 单出；组合中可代替 3 到 2 的普通牌，不能代替王或急牌。可自动配牌或手动指定替代点数和花色。</td></tr><tr><td>急牌</td><td>选一张急牌和一张非急牌，在正式出牌阶段随时赠给任一仍在场的其他玩家，公开显示赠送牌的花色与点数；急牌弃掉，不占出牌次数，可继续正常出牌或使用急牌。仅剩一张急牌自动末名。</td></tr></table><h3>炸弹与 4A4A4</h3><p>四炸 &lt; 双王 &lt; 五炸 &lt; 六炸 &lt; 三王 &lt; 七炸 &lt; 八炸 &lt; 四王 &lt; 九炸 &lt; 十炸 &lt; 基础 4A4A4 &lt; 更大 4A4A4。炸弹可以管普通牌；叉只能用勾管，勾可以再叉再勾。更多同点炸弹继续按张数排列。</p><p>标准 4A4A4 至少三张 4 和两张 A，4 的数量必须多于 A；等级只计算能配齐的组合：至少三张 4、两张 A，使用全部 A 和比 A 多一张的 4 计级；额外的 4 可以一起出，但不升级，例如 44444AA 与 444AA 同级。基础版最低两张 4 和一张 A。</p><h3>优先管牌</h3><p>叉、勾、点、死压可在优先窗口直接响应。联机限时十秒；窗口结束后，只能按当前桌面继续出牌。</p><h3>进贡</h3><p>创建房间时可勾选启用，默认关闭。启用后，下一局发牌后，被抓住的玩家交出最大普通牌（急牌不参与）。抓一人时首位出完者收贡；抓两人时胜方对家各选一张贡牌。收贡者分别还任意一张手牌给对应进贡者，完成后才能开局。</p><h3>胜负、主牌与爆牌</h3><p>其他在场玩家都不出时，牌权持有者可任意领出合法牌型。四人局已出完者的最后一手无人管牌时，牌权交给其仍在场的对家。四人局首位出完者所在队获胜，其对家出完后剩 1 人升 1 级、剩 2 人升 2 级、无人剩余不升级；败队不升级。两队各自从 3 升至 A，超过 A 停在 A；已达 A 的队伍再次升级时本轮结束，下一轮两队归零、主牌回 3 并重新亮黑桃 3。轮内后续对局不再亮黑桃 3，下一局使用胜队的主牌。三人各自累计等级，第一位出完者获胜并升两级，第二位出完者升一级。升级最多到 A，任一已达 A 的玩家再次升级时，本局结算后全员回到 3。下一局使用第一名的主牌。</p><p>每人每局首次降至 10 张及以下时公布剩余张数，此后不再重复爆牌。“分”玩法停用。真人 4A4A4 胜方 +20、负方 −20，有 AI 不结算积分。多人对局返回大厅后由规则 AI 托管座位，对局继续；单人模式可随时结束本局。</p><h3>称号</h3><p>所有玩家均可选择墨线新秀。默认不佩戴，可在装备页面选择已获得的称号。</p>`;
+ $('#rule-text').innerHTML=type==='classic'?`<h3>三人 · 一副牌</h3><p>每人 17 张，余下 3 张归地主。顺时针轮流叫 1–3 分，只能叫更高的分；叫 3 分立即成为地主。全部不叫时，本实现将最后叫分玩家设为 1 分地主。</p><h3>常见牌型</h3><p>单张、对子、三张、三带一、三带一对、顺子（至少 5 张，不含 2 和王）、连对（至少 3 对）、飞机及带单/带对、四带二、四带两对。飞机的翅膀不能包含机身点数；单翼允许同点。</p><p>相同牌型、相同张数比大小。四张同点炸弹压普通牌；一小王加一大王为最大王炸。点数 3 最小，2 大于 A，大王最大。</p><h3>胜负与积分</h3><p>地主先出完则地主胜，任一农民先出完则两位农民胜。全真人牌桌胜方每人 +24，负方每人 −24，最低 0；有 AI 不结算积分。</p>`:`<h3>标准版与变体</h3><p>标准版四人 110 张：两副牌和两张急牌。对座组队，主牌初始为 3，点数大于 2、小于小王。主牌可按原点数组成顺子、连对和飞机；2 和王不参与连续牌型。</p><p>三人 86 张：去掉两副牌的黑桃 3–K、两张小王和一张急牌，加入一张大王；每人独立争先。基础版四人 54 张：一副牌，三张起炸，顺子至少三张、连对至少两对，不允许任何带牌组合，仅额外支持勾、叉、4A4，同样亮黑桃 3 定先手，不使用升变。</p><p>Fieldlark DLC 额外加入黑桃 A ×5、Delta A ×2、Delta 2–K 各2张、大小王各1张、急牌×7，共额外40张。可在创建标准房间时选择。</p><h3>开局</h3><p>可展示至少六张原生同点牌进行升变，多人升变取自然点数最大的牌为主。全桌共用 10 秒亮牌和升变，倒计时结束自动继续。多人亮黑桃 3 时用猜拳决定先手，每轮共用 10 秒，可同时出拳。无人亮牌时随机选先手。下一局由上一局最先出完者先发牌、先出牌。正常出牌按顺时针轮转。</p><h3>带牌</h3><p>标准版与三人版：N 张同点牌可带 1 至 N−2 个单位（N 至少为 3）。单位按单牌或对子计数。同点对子可以重复携带，大小王也可配对。首出时飞机优先，例如 55556666 算四张飞机。其余带牌能全部配对就优先按对子计算，例如 6666AA 为四带一对，6666667777 为六带两对。单牌附件按实际张数计算，允许混合单牌、对子及更多同点牌。例如五带三可带一单加一对，六带四可带两单加一对或一单加三张同点牌；全部对子也可按张数跟单牌附件。附件不能与主组同点。连续两组及以上同样张数的主体也可组成飞机：每组四张可带一或两个单位，每组五张可带一至三个单位，以此类推；各组带牌单位数及类型一致。相同主组张数、附件单位数与单位类型才可比大小。基础版不允许带牌。</p><h3>特殊出牌</h3><p>大小王可压普通点，不能参与其他特殊管牌。</p><table><tr><th>出法</th><th>条件与效果</th></tr><tr><td>叉</td><td>两张同点，管同点单张；叉后只能勾，无人勾则叉牌者继续出牌。</td></tr><tr><td>勾</td><td>一张同点，管叉出的两张牌；勾后可用同点对子再叉，再用同点单牌勾；无人再叉则勾牌者自由出牌。</td></tr><tr><td>点</td><td>一张同点，管非勾叉对子。</td></tr><tr><td>死点</td><td>用同点单张点对 2 或对主牌，取得自由牌权。传送带中，死点者先抽牌，其余玩家自动不出并抽牌，然后由死点者领出。</td></tr><tr><td>压</td><td>普通点之后按出牌顺序响应。轮到自己时，可用一张大王、小王、2 或主牌压点，取得自由牌权。</td></tr><tr><td>死压</td><td>三张同点，管非勾叉对子，直接获牌权。进阶版可用四张同点截获死压牌权。</td></tr><tr><td>回</td><td>同花色单牌管小于 2 的非特殊单牌，每轮一次。进阶版要求相同牌型、张数，主体各点数组的花色构成逐组相同，带牌附件任意；不比较点数。2 和主牌不能作为双方主体。附件仍须符合带牌规则，且不能包含王。</td></tr><tr><td>黑桃 A</td><td>可以作为普通 A 单出；组合中可代替 3 到 2 的普通牌，不能代替王或急牌。可自动配牌或手动指定替代点数和花色。</td></tr><tr><td>急牌</td><td>选一张急牌和一张非急牌，在正式出牌阶段随时赠给任一仍在场的其他玩家，公开显示赠送牌的花色与点数；急牌弃掉，不占出牌次数，可继续正常出牌或使用急牌。仅剩一张急牌自动末名。</td></tr></table><h3>炸弹与 4A4A4</h3><p>四炸 &lt; 双王 &lt; 五炸 &lt; 六炸 &lt; 三王 &lt; 七炸 &lt; 八炸 &lt; 四王 &lt; 九炸 &lt; 十炸 &lt; 基础 4A4A4 &lt; 更大 4A4A4。炸弹可以管普通牌；叉只能用勾管，勾可以再叉再勾。更多同点炸弹继续按张数排列。</p><p>标准 4A4A4 至少三张 4 和两张 A，4 的数量必须多于 A；等级只计算能配齐的组合：至少三张 4、两张 A，使用全部 A 和比 A 多一张的 4 计级；额外的 4 可以一起出，但不升级，例如 44444AA 与 444AA 同级。基础版最低两张 4 和一张 A。</p><h3>优先管牌</h3><p>叉、勾、点、死压可在优先窗口直接响应。联机限时十秒；窗口结束后，只能按当前桌面继续出牌。</p><h3>进贡</h3><p>创建房间时可勾选启用，默认关闭。启用后，下一局发牌后，被抓住的玩家交出最大普通牌（急牌不参与）。抓一人时首位出完者收贡；抓两人时胜方对家各选一张贡牌。收贡者分别还任意一张手牌给对应进贡者，完成后才能开局。</p><h3>胜负、主牌与爆牌</h3><p>其他在场玩家都不出时，牌权持有者可任意领出合法牌型。四人局已出完者的最后一手无人管牌时，牌权交给其仍在场的对家。四人局首位出完者所在队获胜，其对家出完后剩 1 人升 1 级、剩 2 人升 2 级、无人剩余不升级；败队不升级。两队各自从 3 升至 A，超过 A 停在 A；已达 A 的队伍再次升级时本轮结束，下一轮两队归零、主牌回 3 并重新亮黑桃 3。轮内后续对局不再亮黑桃 3，下一局使用胜队的主牌。三人各自累计等级，第一位出完者获胜并升两级，第二位出完者升一级。升级最多到 A，任一已达 A 的玩家再次升级时，本局结算后全员回到 3。下一局使用第一名的主牌。</p><p>每人每局首次降至 10 张及以下时公布剩余张数，此后不再重复爆牌。“分”玩法停用。真人 4A4A4 胜方 +20、负方 −20，有 AI 不结算积分。多人对局返回大厅后由规则 AI 托管座位，对局继续；单人模式可随时结束本局。</p><h3>称号</h3><p>所有玩家均可选择墨线新秀。默认不佩戴，可在装备页面选择已获得的称号。</p>`;
 }
 function $$(s){return [...document.querySelectorAll(s)];}
 async function gameAction(action,extra={}){
@@ -770,6 +829,16 @@ document.addEventListener('click',async e=>{
  case 'auth-login':showAuth('login');break;
  case 'auth-register':showAuth('register');break;
  case 'open-create':navigate('create');if(!state.user)showAuth();break;
+ case 'campaign-delete':{
+  const id=Number(b.dataset.id),title=b.closest('section').querySelector('h2').textContent;
+  showModal('delete-event',`<h2>删除「${esc(title)}」？</h2><p>活动将从所有玩家的列表消失，未领取奖励将无法领取。已发放的奖励保留。</p><div class="phase-actions"><button class="secondary" data-action="close">取消</button><button class="primary" data-action="confirm-delete-event" data-id="${id}">确认删除</button></div>`);
+  break;
+ }
+ case 'confirm-delete-event':if(await mutation('campaign-delete',{id:Number(b.dataset.id)})){closeModal();toast('活动已删除');}break;
+ case 'add-tier':b.form.querySelector('.reward-list').insertAdjacentHTML('beforeend',rewardEditor(b.dataset.kind));break;
+ case 'remove-tier':b.closest('[data-tier]').remove();break;
+ case 'campaign-create':if(state.features?.skillAdmin)showModal('campaign',campaignForm());break;
+ case 'campaign-claim':if(await mutation('campaign-claim',{id:Number(b.dataset.id),slot:b.dataset.slot===undefined?undefined:Number(b.dataset.slot)}))toast('活动奖励已领取');break;
  case 'anniversary-claim':{
   const result=await mutation('anniversary-claim');
   if(result)toast('已领取 '+result.reward+' 积分');
@@ -903,6 +972,16 @@ document.addEventListener('submit',async e=>{
  const error=$('.form-error',f);const submit=$('button[type=submit]',f);if(submit)submit.disabled=true;
  try{
  if(f.id==='wildcard-form'){const data=new FormData(f);wildcardMap=Object.fromEntries([...data].filter(([name])=>name.startsWith('rank:')).map(([name,v])=>{const id=name.slice(5);return [id,{rank:Number(v),suit:data.get('suit:'+id)}];}));closeModal();renderedKey='';render();}
+ if(f.id==='campaign-form'){
+  const data=new FormData(f);
+  const tiers=[...f.querySelectorAll('[data-tier]')].map(row=>{
+   const [type,goal]=row.querySelector('[name=rule]').value.split('-');
+   return {kind:row.dataset.tier,reward:row.querySelector('[name=reward]').value,goal,repeat:type==='each',target:type==='each'?1:Number(row.querySelector('[name=target]').value)};
+  });
+  if(!tiers.length)throw Error('请至少选择一项奖励。');
+  await api('campaign-create',{name:data.get('name'),deadline:data.get('deadline'),modes:data.getAll('mode'),tiers});
+  closeModal();await sync();toast('活动已发布');
+ }
  if(f.id==='auth-form'){const data=Object.fromEntries(new FormData(f));await api(authTab,data);closeModal();renderedKey='';await sync();if(!state.room)toast(authTab==='login'?'欢迎回到VGC。':'注册成功，牌桌在等你。');}
  if(f.id==='create-form'){await api('create',{mode:createMode,single:screen==='single',options:{allowMatching:f.elements.joinPolicy?.value==='match',allowSpectators:f.elements.allowSpectators?.checked||false,advancedHui:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedHui?.checked,advancedDead:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedDead?.checked,dlc:f.elements.dlc?.checked||false,tribute:f.elements.tribute?.checked||false,...(createMode==='conveyor'?conveyorFormOptions(f):{})}});const count=screen==='single'?(createMode==='landlord'||createMode==='trio'?2:3):Number(f.elements.botCount.value);for(let i=0;i<count;i++)await api('bot',{model:f.elements.aiType.value==='model'});if(screen==='single'&&createMode!=='conveyor')await api('start',{});closeModal();await sync();}
  if(f.id==='api-settings-form'){await api('model-settings',Object.fromEntries(new FormData(f)));f.reset();await sync();if(state.room)showSettingsModal();toast('模型 API 已保存。');}

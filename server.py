@@ -50,6 +50,18 @@ def initialize():
         c.executescript('''
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, salt TEXT NOT NULL, password TEXT NOT NULL, points INTEGER NOT NULL DEFAULT 1000, wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS deleted_campaigns(id INTEGER PRIMARY KEY, deleted_by INTEGER REFERENCES users(id));
+        CREATE TABLE IF NOT EXISTS campaigns(
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, goal TEXT NOT NULL, target INTEGER NOT NULL,
+            mode TEXT NOT NULL, kind TEXT NOT NULL, reward TEXT NOT NULL, deadline INTEGER NOT NULL,
+            creator INTEGER NOT NULL REFERENCES users(id));
+        CREATE TABLE IF NOT EXISTS campaign_progress(
+            campaign INTEGER REFERENCES campaigns(id), user_id INTEGER REFERENCES users(id),
+            progress INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(campaign,user_id));
+        CREATE TABLE IF NOT EXISTS reward_progress(
+            campaign INTEGER REFERENCES campaigns(id), user_id INTEGER REFERENCES users(id),
+            slot INTEGER, progress INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(campaign,user_id,slot));
         CREATE TABLE IF NOT EXISTS anniversary_progress(user_id INTEGER PRIMARY KEY REFERENCES users(id), played INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS daily_checkins(user_id INTEGER PRIMARY KEY REFERENCES users(id), day TEXT NOT NULL, streak INTEGER NOT NULL, reward INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS effects(user_id INTEGER REFERENCES users(id), effect TEXT NOT NULL, equipped INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,effect));
@@ -135,7 +147,7 @@ def user_view(row, private=False):
     if private or selected:
         with db() as c:
             if private:
-                catalog = [r[0] for r in c.execute('SELECT DISTINCT title FROM title_grants ORDER BY title')]
+                catalog = sorted(campaign_titles(c))
                 effects = {r[0]:r[1] for r in c.execute('SELECT effect,equipped FROM effects WHERE user_id=?',(row['id'],))}
             titles.extend(t for t, in c.execute('SELECT title FROM title_grants WHERE user_id=?', (row['id'],)) if t not in titles)
     selected = selected if selected in titles else ''
@@ -158,16 +170,183 @@ def clear_disabled(room):
         for field in ('skill','botSkill'):
             if p.get(field) in DISABLED: p.pop(field, None)
 
+BEIJING = timezone(timedelta(hours=8))
+
+def campaign_rewards(row):
+    return json.loads(row['reward']) if row['kind']=='bundle' else {row['kind']:row['reward']}
+
+def campaign_titles(c):
+    return ({'墨线新秀','五年的陪伴','2027跨年纪念',*SHOP['titles']} |
+            {r[0] for r in c.execute('SELECT DISTINCT title FROM title_grants')}) - {'VGC缔造者'}
+
+def validate_reward(kind, reward):
+    if not isinstance(reward,(str,int)): raise RuleError('无效的奖励。')
+    reward=str(reward).strip()
+    if kind == 'points':
+        if not reward.isdecimal() or not 1 <= int(reward) <= 1000000: raise RuleError('积分奖励须为1至1000000。')
+        reward = str(int(reward))
+    elif kind == 'effects':
+        if reward not in SHOP['effects']: raise RuleError('请选择有效的出牌特效。')
+    elif kind == 'titles':
+        with db() as c:
+            if reward not in campaign_titles(c): raise RuleError('请选择已有称号。')
+    else: raise RuleError('请选择奖励类型。')
+    return reward
+
+def create_campaign(user, body):
+    if not skill_admin(user): raise RuleError('需要管理员权限。')
+    name, goal, mode, kind, reward, deadline = (str(body.get(k) or '').strip() for k in
+        ('name','goal','mode','kind','reward','deadline'))
+    target = body.get('target')
+    if not 1 <= len(name) <= 50: raise RuleError('请填写活动名称，最多50个字符。')
+    if 'tiers' in body:
+        # Legacy columns are unused for independent rewards.
+        goal,target='games',1
+    if goal not in ('wins','games') or type(target) is not int or not 1 <= target <= 1000000:
+        raise RuleError('请选择条件并填写正整数场次。')
+    modes=body.get('modes',[mode] if mode else [])
+    if not isinstance(modes,list) or any(not isinstance(m,str) or m not in (*MODES,'standard110','standard150') for m in modes):
+        raise RuleError('请选择有效模式。')
+    mode=','.join(dict.fromkeys(modes))
+    if 'tiers' in body:
+        tiers=body['tiers']
+        if not isinstance(tiers,list) or not tiers: raise RuleError('请至少选择一项奖励。')
+        items=[]
+        for t in tiers:
+            if not isinstance(t,dict) or t.get('goal') not in ('wins','games'):
+                raise RuleError('请选择奖励条件。')
+            repeat=t.get('repeat',False)
+            count=t.get('target')
+            if type(repeat) is not bool or (repeat and (t.get('kind')!='points' or count!=1)):
+                raise RuleError('仅积分可按单局发放。')
+            if type(count) is not int or not 1<=count<=1000000: raise RuleError('请填写有效场次。')
+            value=validate_reward(t.get('kind'),t.get('reward'))
+            items.append(dict(kind=t['kind'],reward=value,goal=t['goal'],target=count,repeat=repeat))
+        kind,reward='tiers',json.dumps(items,ensure_ascii=False)
+    else:
+        rewards=body.get('rewards',{kind:reward})
+        if not isinstance(rewards,dict) or not rewards: raise RuleError('请至少选择一项奖励。')
+        rewards={k:validate_reward(k,v) for k,v in rewards.items()}
+        kind,reward=next(iter(rewards.items())) if len(rewards)==1 else ('bundle',json.dumps(rewards,ensure_ascii=False))
+    try:
+        end = datetime.strptime(deadline,'%Y-%m-%dT%H:%M').replace(tzinfo=BEIJING)
+    except ValueError: raise RuleError('请填写北京时间截止日期和时间。')
+    if end.timestamp() <= time.time(): raise RuleError('截止时间必须晚于当前北京时间。')
+    with db() as c:
+        return c.execute('''INSERT INTO campaigns(name,goal,target,mode,kind,reward,deadline,creator)
+            VALUES(?,?,?,?,?,?,?,?)''',(name,goal,target,mode,kind,reward,int(end.timestamp()),user['id'])).lastrowid
+
+def delete_campaign(user, key):
+    if not skill_admin(user): raise RuleError('需要管理员权限。')
+    if type(key) is not int or key < 0: raise RuleError('请选择活动。')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        # ID 0 represents the built-in anniversary campaign.
+        if key and not c.execute('SELECT 1 FROM campaigns WHERE id=?',(key,)).fetchone():
+            raise RuleError('活动不存在。')
+        if not c.execute('INSERT OR IGNORE INTO deleted_campaigns VALUES (?,?)',(key,user['id'])).rowcount:
+            raise RuleError('该活动已删除。')
+
+def campaign_list(c, uid):
+    now = time.time()
+    rows = c.execute('''SELECT a.id,name,goal,target,mode,kind,reward,deadline,
+        COALESCE(progress,0) AS progress, COALESCE(claimed,0) AS claimed FROM campaigns a
+        LEFT JOIN campaign_progress p ON a.id=p.campaign AND p.user_id=? WHERE a.id NOT IN (SELECT id FROM deleted_campaigns) ORDER BY a.id DESC''',(uid,))
+    result=[]
+    for r in rows:
+        item=dict(r,modes=r['mode'].split(',') if r['mode'] else [],active=r['deadline']>now,
+                  deadline=datetime.fromtimestamp(r['deadline'],BEIJING).strftime('%Y-%m-%d %H:%M'))
+        if r['kind']=='tiers':
+            item['tiers']=reward_status(c,r,uid)
+            del item['reward']
+        else:
+            item['rewards']=campaign_rewards(r)
+        result.append(item)
+    return result
+
+def reward_status(c,row,uid):
+    counts={i:(n,k) for i,n,k in c.execute(
+        'SELECT slot,progress,claimed FROM reward_progress WHERE campaign=? AND user_id=?',(row['id'],uid))}
+    tiers=json.loads(row['reward'])
+    for i,t in enumerate(tiers):
+        n,k=counts.get(i,(0,0))
+        available=(n-k if t['repeat'] else int(n>=t['target'] and not k))
+        t.update(progress=n,claimed=k,available=available*int(t['reward']) if t['kind']=='points' else 0)
+    return tiers
+
+def advance_rewards(c,key,tiers,uid,won):
+    for i,t in enumerate(tiers):
+        if t['goal']=='wins' and not won: continue
+        row=c.execute('''INSERT INTO reward_progress(campaign,user_id,slot,progress) VALUES(?,?,?,1)
+            ON CONFLICT(campaign,user_id,slot) DO UPDATE SET progress=progress+1
+            WHERE ? OR progress<? RETURNING progress''',(key,uid,i,t['repeat'],t['target'])).fetchone()
+        if not row or row[0]!=t['target'] or t['kind']=='points': continue
+        if t['kind']=='titles':
+            c.execute('INSERT OR IGNORE INTO title_grants VALUES(?,?)',(uid,t['reward']))
+        else:
+            c.execute('INSERT OR IGNORE INTO effects(user_id,effect) VALUES(?,?)',(uid,t['reward']))
+        c.execute('UPDATE reward_progress SET claimed=1 WHERE campaign=? AND user_id=? AND slot=?',(key,uid,i))
+
+def campaign_game(c, room, reason):
+    if reason != 'normal': return
+    game = room['game']
+    variant = game.mode
+    if game.mode=='standard':
+        variant='standard150' if room.get('options',{}).get('dlc') else 'standard110'
+    now = time.time()
+    events=[(key,json.loads(data)) for key,data,modes in c.execute(
+        "SELECT id,reward,mode FROM campaigns WHERE kind='tiers' AND deadline>? AND id NOT IN (SELECT id FROM deleted_campaigns)",(now,))
+        if not modes or {game.mode,variant}.intersection(modes.split(','))]
+    for seat,p in enumerate(room['players']):
+        if p.get('bot') or p.get('departed'): continue
+        for key,tiers in events:
+            advance_rewards(c,key,tiers,p['id'],seat in (game.winner or ()))
+        c.execute('''INSERT INTO campaign_progress(campaign,user_id,progress)
+            SELECT id,?,1 FROM campaigns WHERE kind<>'tiers' AND id NOT IN (SELECT id FROM deleted_campaigns) AND deadline>? AND (mode='' OR
+                instr(','||mode||',', ','||?||',') OR instr(','||mode||',', ','||?||','))
+                AND (goal='games' OR ?)
+            ON CONFLICT(campaign,user_id) DO UPDATE SET progress=progress+1
+            WHERE claimed=0 AND progress<(SELECT target FROM campaigns WHERE id=campaign)''',
+            (p['id'],now,game.mode,variant,seat in (game.winner or ())))
+
+def claim_campaign(uid, key, slot=None):
+    if type(key) is not int: raise RuleError('请选择活动。')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row = c.execute('SELECT * FROM campaigns WHERE id=? AND id NOT IN (SELECT id FROM deleted_campaigns)',(key,)).fetchone()
+        if not row or row['deadline']<=time.time(): raise RuleError('活动不存在或已结束。')
+        if row['kind']=='tiers':
+            tiers=reward_status(c,row,uid)
+            if type(slot) is not int or not 0<=slot<len(tiers) or not tiers[slot]['available']:
+                raise RuleError('暂无可领取积分。')
+            c.execute('UPDATE reward_progress SET claimed=progress WHERE campaign=? AND user_id=? AND slot=?',(key,uid,slot))
+            c.execute('UPDATE users SET points=points+? WHERE id=?',(tiers[slot]['available'],uid))
+            return
+        if not c.execute('''UPDATE campaign_progress SET claimed=1 WHERE campaign=? AND user_id=?
+                            AND claimed=0 AND progress>=?''',(key,uid,row['target'])).rowcount:
+            raise RuleError('尚未达标或已经领取。')
+        for kind,reward in campaign_rewards(row).items():
+            if kind=='points':
+                c.execute('UPDATE users SET points=points+? WHERE id=?',(int(reward),uid))
+            elif kind=='effects':
+                c.execute('INSERT OR IGNORE INTO effects(user_id,effect) VALUES(?,?)',(uid,reward))
+            else:
+                c.execute('INSERT OR IGNORE INTO title_grants VALUES(?,?)',(uid,reward))
+
 ANNIVERSARY_END = datetime(2027, 2, 17).date()
 
+def anniversary_deleted(c):
+    return bool(c.execute('SELECT 1 FROM deleted_campaigns WHERE id=0').fetchone())
+
 def anniversary_status(c, uid):
+    if anniversary_deleted(c): return dict(deleted=True,active=False,available=0)
     row = c.execute('SELECT played,claimed FROM anniversary_progress WHERE user_id=?',(uid,)).fetchone()
     played, claimed = row or (0,0)
     active = checkin_day() <= ANNIVERSARY_END
     return dict(active=active, played=played, claimed=claimed, available=(played-claimed)*20 if active else 0)
 
 def anniversary_game(c, players, reason):
-    if reason != 'normal' or checkin_day() > ANNIVERSARY_END: return
+    if reason != 'normal' or checkin_day() > ANNIVERSARY_END or anniversary_deleted(c): return
     for uid in {p['id'] for p in players if not p.get('bot') and not p.get('departed')}:
         c.execute('''INSERT INTO anniversary_progress(user_id,played) VALUES(?,1)
                      ON CONFLICT(user_id) DO UPDATE SET played=played+1''',(uid,))
@@ -196,6 +375,7 @@ def persist_result(room, reason='normal'):
     with db() as c:
         c.execute('INSERT INTO results VALUES(?,?,?,?,?)', (room['matchId'], room['code'], g.mode, json.dumps({'winner': g.winner, 'rated': rated, 'order': g.finished}), int(time.time())))
         anniversary_game(c, room['players'], reason)
+        campaign_game(c,room,reason)
         if rated:
             for seat, player in enumerate(room['players']):
                 won = seat in g.winner
@@ -695,9 +875,10 @@ class Handler(BaseHTTPRequestHandler):
                         if room and not room['options'].get('allowSpectators'): room = None
                         if not room: WATCHING.pop(user['id'], None)
                     with db() as c:
+                        campaigns = campaign_list(c,user['id'])
                         anniversary = anniversary_status(c,user['id'])
                         checkin = checkin_status(c.execute('SELECT * FROM daily_checkins WHERE user_id=?', (user['id'],)).fetchone(), checkin_day())
-                    return self.respond({'anniversary': anniversary, 'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'shop': SHOP, 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
+                    return self.respond({'campaigns': campaigns, 'anniversary': anniversary, 'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'shop': SHOP, 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
                 if not user: return self.respond({'error': '请先登录。'}, 401)
                 if path == '/api/leaderboard':
                     target = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('roomPlayer')
@@ -786,6 +967,14 @@ class Handler(BaseHTTPRequestHandler):
         if path != '/api/play-preview' and self.headers.get('X-Poker-Audio') != '0': STATS.activity(uid)
         if path == '/api/shop':
             shop_action(uid,b)
+            return self.respond({'ok':True})
+        if path == '/api/campaign-delete':
+            delete_campaign(user,b.get('id'))
+            return self.respond({'ok':True})
+        if path == '/api/campaign-create':
+            return self.respond({'id':create_campaign(user,b)})
+        if path == '/api/campaign-claim':
+            claim_campaign(uid,b.get('id'),b.get('slot'))
             return self.respond({'ok':True})
         if path == '/api/anniversary-claim':
             return self.respond({'reward':claim_anniversary(uid)})

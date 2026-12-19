@@ -1170,3 +1170,20 @@ footer{gap:24px}
 .normal-play+.judgment-play{border-left:1px solid #ffffff65;padding-left:6px;max-width:50%}
 .judgment-play .seat-play-label{order:2;margin:2px 0 0;white-space:nowrap}
 .judgment-row .seat-play-cards{min-width:0;max-width:100%;overflow:auto}
+
+.events-page .anniversary{margin:18px 0;overflow-wrap:anywhere}
+.campaign-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#campaign-form :is(input,select,label){min-width:0;max-width:100%}
+#campaign-form [hidden]{display:none}
+
+#campaign-form fieldset{border:1px solid var(--line);padding:12px;min-width:0;border-radius:8px}
+#campaign-form .checkbox{display:flex;align-items:center;gap:7px;margin:6px 0}
+#campaign-form .checkbox input{width:auto}
+#campaign-form [data-reward]{margin-bottom:12px}
+.events-page .remove-event{color:#a12e22;margin:0 24px 18px}
+
+.custom-event header:after{content:none}
+.custom-event .event-claim+.event-claim{border-top:1px solid var(--line)}
+.reward-list{display:grid;gap:12px;min-width:0}
+.tier-actions{display:flex;gap:8px;flex-wrap:wrap}
+.reward-list fieldset{display:grid;gap:10px}
