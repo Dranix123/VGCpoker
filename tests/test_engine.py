@@ -471,7 +471,7 @@ class Rules(unittest.TestCase):
     def test_repeated_wing_pairs_and_default_pair_priority(self):
         for mode in ('standard','trio'):
             for ranks, label in (([6]*6+[17]*4+[7]*4,'六带四对'),([6]*4+[14]*2,'四带一对'),
-                                 ([6]*6+[7]*2+[8]*2,'六带两对'),([6]*4+[7]*4,'四带两对'),
+                                 ([6]*6+[7]*2+[8]*2,'六带两对'),([6]*4+[7]*4,'四张飞机'),([6]*4+[8]*4,'四带两对'),
                                  ([6]*6+[7]*4,'六带两对'),([6]*6+[16,17]+[7]*4,'六带三对')):
                 g=table(mode)
                 g.hands[0]=cards(ranks)

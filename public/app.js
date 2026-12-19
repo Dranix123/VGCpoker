@@ -163,8 +163,21 @@ function render() {
   document.body.classList.toggle('tribute-phase',g?.phase==='tribute');
   document.body.classList.toggle('opening-phase',['setup','rps','draft','tribute'].includes(g?.phase));
   document.body.classList.toggle('hand-choice-phase',!!g?.conveyor?.choice&&!g.conveyor.choice.cards&&conveyorHandChoices.has(g.conveyor.choice.kind));
-  const key = JSON.stringify([u,r,screen,settingsTab,state.checkin,state.anniversary,state.preferences,state.features?.playtest,state.features?.skillAdmin,state.features?.conveyorSkills?.filter(s=>s.disabled),screen==='create'?state.matchCounts:null]);
-  if(key===renderedKey){gameAudio.observe(r);return;}
+  const live=g?.phase==='play'&&!r.spectator;
+  if(!live)lastReminder=null;
+  const roomKey=live?{...r,audioWaiting:undefined,audioEvent:undefined,game:{
+    ...g,autoPassSeconds:undefined,priorityClock:g.priorityClock&&{mine:g.priorityClock.mine}
+  }}:r;
+  const key = JSON.stringify([u,roomKey,screen,settingsTab,state.checkin,state.anniversary,state.preferences,state.features?.playtest,state.features?.skillAdmin,state.features?.conveyorSkills?.filter(s=>s.disabled),screen==='create'?state.matchCounts:null]);
+  if(key===renderedKey){
+    if(live){
+      const clock=$('.priority-clock');
+      if(clock&&clock.textContent!==priorityText(g))clock.textContent=priorityText(g);
+      if($('.action-feedback'))refreshActionFeedback(r,g);
+    }
+    gameAudio.observe(r);
+    return;
+  }
   renderedKey=key;
   const handScroll=$('.hand')?.scrollLeft||0;
   const previousTable=$('#view [data-table]')?.dataset.table;
@@ -407,10 +420,13 @@ function table(r,g) {
 }
 
 function showHandButton(r,g){return g.phase!=='over'?`<button class="secondary" data-action="show-hand" ${(g.publicHands||[]).some(h=>h.owner===r.seat)?'disabled':''}>${(g.publicHands||[]).some(h=>h.owner===r.seat)?'已明牌':'明牌'}</button>`:'';}
-function priorityStatus(g){
+function priorityText(g){
   const clock=g.priorityClock;
   const suffix=clock&&!clock.paused?' · '+clock.remaining+' 秒':'';
-  return `<div class="playing priority-clock" role="status">优先管牌${suffix}</div>`;
+  return '优先管牌'+suffix;
+}
+function priorityStatus(g){
+  return `<div class="playing priority-clock" role="status">${priorityText(g)}</div>`;
 }
 function openingCountdown(g){
   const clock=g.openingClock;
@@ -587,7 +603,12 @@ function selectedPlay(){
   }
   return args;
 }
+let lastReminder=null;
 let previewKey='', previewTimer, previewText='';
+function refreshActionFeedback(r,g){
+  const canUrgent=urgentSelected()&&(!!g.conveyor||['standard','trio'].includes(g.mode));
+  updateActionFeedback(r,g,canActNow(r,g),canUrgent);
+}
 function updateActionFeedback(r,g,canAct,canUrgent){
   const feedback=$('.action-feedback');
   if(!feedback)return;
@@ -608,7 +629,13 @@ function updateActionFeedback(r,g,canAct,canUrgent){
   updateDebugPanel(r);
   const turnText=turnLabel+(r.audioWaiting?(canAct&&!banned||canUrgent?' · 播报中，可出牌':' · 播报中'):'');
   if(turn.textContent!==turnText)turn.textContent=turnText;
-  feedback.classList.toggle('your-action',canAct&&!banned||!!canUrgent);
+  const myAction=canAct&&!banned&&!g.conveyor?.waiting&&!r.players[r.seat].autoplay;
+  feedback.classList.toggle('your-action',myAction);
+  const reminder=myAction?tableKey(r)+'/'+(g.conveyor?.actor??r.seat):null;
+  if(reminder&&reminder!==lastReminder&&turn.animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    turn.animate([{backgroundColor:'#ffce58'},{backgroundColor:'transparent'}],{duration:650});
+  }
+  lastReminder=reminder;
 
   const args=selected.size&&!banned&&!g.conveyor?.mustScavenge&&!canUrgent&&(canAct||r.audioWaiting)&&!urgentSelected()?selectedPlay():null;
   const key=args?JSON.stringify([tableKey(r),r.revision,args]):'';
@@ -655,7 +682,7 @@ function selectionUpdate(){
  const returned=$('[data-action="tribute-return"]');if(returned)returned.disabled=selected.size!==1;
  const g=state.room.game,r=state.room;
  const ownTurn=g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor);
- const canAct=g.priorityClock?g.priorityClock.mine&&!!g.response:!!g.response||!g.priorityWaiting&&ownTurn;
+ const canAct=canActNow(r,g);
  const pass=$('[data-action="pass"]');
  if(pass){
    const declining=!!g.response&&(g.priorityWaiting||g.priorityClock||g.conveyor?.directPending||!ownTurn);
@@ -697,6 +724,10 @@ function selectionUpdate(){
  }
  if(splitButton)splitButton.hidden=!g.hand.some(c=>selected.has(c.id)&&[13,14,15,g.main].includes(c.rank));
  if($('.action-feedback'))updateActionFeedback(r,g,canAct,canUrgent);
+}
+function canActNow(r,g){
+  const ownTurn=g.turn===r.seat&&(!g.conveyor||g.conveyor.turnActor===g.conveyor.actor);
+  return g.priorityClock?g.priorityClock.mine&&!!g.response:!!g.response||!g.priorityWaiting&&ownTurn;
 }
 let cardSweep=null, suppressCardClick=false, renderAfterSweep=false;
 function sweepCard(card){

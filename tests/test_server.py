@@ -1255,7 +1255,7 @@ class ServerIntegration(unittest.TestCase):
 
     def test_extended_airplane_uses_recorded_voice(self):
         players = [{'id': i, 'name': str(i)} for i in range(4)]
-        for extra, voice in (([], '四带两对'), ([7]*4, '飞机'), ([8, 9, 10, 11], '飞机带单'), ([8, 8, 9, 9, 10, 10, 11, 11], '飞机带对')):
+        for extra, voice in (([], '飞机'), ([7]*4, '飞机'), ([8, 9, 10, 11], '飞机带单'), ([8, 8, 9, 9, 10, 10, 11, 11], '飞机带对')):
             g = Game('standard', players); g.phase = 'play'; g.turn = 0
             ranks = [5]*4 + [6]*4 + extra
             g.hands[0] = [{'id': str(i), 'rank': rank, 'suit': 'H'} for i, rank in enumerate(ranks + [13])]

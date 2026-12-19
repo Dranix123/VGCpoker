@@ -110,6 +110,9 @@ def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)
     if mode == 'landlord' and n == 5 and vals == [2, 3]: return result('三带一对', strength(next(r for r in keys if counts[r] == 3), main, mode))
     if mode not in ('landlord', 'basic'):
         numerals = {1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八', 9: '九', 10: '十'}
+        if len(keys) == 2 and vals[0] == vals[1] and vals[0] >= 4:
+            airplane = next(wide_airplanes(ranks, Counter(map(printed_rank, ranks)), single_wings), None)
+            if airplane: return airplane
         for rank in keys:
             body = counts[rank]
             wings = wing_sizes(counts, (rank,))
