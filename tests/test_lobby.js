@@ -219,7 +219,14 @@ test('商城按余额和持有状态展示购买、佩戴、卸下，并保留�
  user.effects.push('星芒绽放');user.points=0;
  assert.doesNotMatch(ctx.shopScreen(),/data-operation="equip"/);
  assert.match(ctx.shopScreen(true),/早期测试者/);
- assert.match(ctx.shopScreen(true),/未拥有/);
+ user.titleCatalog=['早期测试者','管理员','VGC缔造者','纪念'];
+ const gear=ctx.shopScreen(true);
+ assert.doesNotMatch(gear,/未拥有|管理员|VGC缔造者/);
+ assert.match(gear,/商城购买 · 2400 积分/);
+ assert.match(gear,/五周年预热 · 完成 15 场对局/);
+ assert.match(gear,/服务器发放/);
+ assert.match(html,/五周年预热 · 完成 7 场对局/);
+ assert.doesNotMatch(html,/仅展示/);
  assert.match(ctx.shopScreen(true),/无冕传奇/);
  assert.match(ctx.shopScreen(true),/data-state="owned"/);
  assert.match(ctx.shopScreen(true),/data-operation="equip"/);
@@ -238,4 +245,39 @@ test('五周年预热展示里程碑、可领取积分和截止状态',()=>{
  for(const text of ['Fieldlark Group五周年预热','领取 100 积分','已解锁','还差 8 场'])assert.ok(html.includes(text));
  Object.assign(anniversary,{active:false,available:0});
  assert.match(ctx.eventsScreen(),/disabled>已结束/);
+});
+
+test('活动列表按管理员权限显示创建按钮，按进度开放领取',()=>{
+ const c={name:'周末挑战',id:2,goal:'wins',mode:'basic',target:2,progress:1,active:true,kind:'points',reward:'80',deadline:'2027-01-01 12:00'};
+ const ctx={state:{campaigns:[c],anniversary:{active:true,played:0,claimed:0},features:{},user:{points:20}},names:{basic:'经典414'},esc:String};
+ vm.runInNewContext(source.slice(source.indexOf('function eventsScreen('),source.indexOf('function lobby(')),ctx);
+ const normal=ctx.eventsScreen();
+ assert.doesNotMatch(normal,/campaign-create/);
+ for(const text of ['周末挑战','经典414','还需获胜1场','80 积分','北京时间 2027-01-01 12:00'])assert.ok(normal.includes(text));
+ ctx.state.features.skillAdmin=true;c.progress=2;
+ assert.match(ctx.eventsScreen(),/campaign-create/);
+ assert.match(ctx.eventsScreen(),/领取奖励/);
+ c.claimed=1;
+ assert.match(ctx.eventsScreen(),/disabled>已领取/);
+});
+
+test('多模式共用进度，多奖励同时显示，删除入口仅管理员可见',()=>{
+ const c={name:'双模式',id:9,modes:['conveyor','standard110'],target:2,progress:2,active:true,rewards:{points:'80',titles:'冠军',effects:'彩带'}};
+ const ctx={state:{user:{points:20},anniversary:{deleted:true},features:{shop:{effects:{彩带:null},titles:{}}},campaigns:[c]},esc:String,document:{addEventListener(){}}};
+ vm.runInNewContext(source.slice(source.indexOf('const eventModes='),source.indexOf('function lobby(')),ctx);
+ const html=ctx.eventsScreen();
+ assert.match(html,/传送带 \/ 标准 110 张/);
+ assert.match(html,/80 积分 ＋ 称号 · 冠军 ＋ 出牌特效 · 彩带/);
+ assert.doesNotMatch(html,/五周年预热|删除活动/);
+ ctx.state.features.skillAdmin=true;
+ assert.match(ctx.eventsScreen(),/删除活动/);
+ assert.equal((ctx.campaignForm().match(/data-action="add-tier"/g)||[]).length,3);
+ ctx.state.user.titleCatalog=['2027跨年纪念'];
+ assert.match(ctx.rewardEditor('titles'),/2027跨年纪念/);
+ for(const kind of ['titles','effects'])assert.doesNotMatch(ctx.rewardEditor(kind),/each-|<input name="reward"/);
+ assert.match(ctx.rewardEditor('points'),/单局胜利/);
+ c.tiers=[{kind:'points',reward:'20',repeat:true,goal:'games',progress:2,available:40},{kind:'titles',reward:'2027跨年纪念',goal:'wins',progress:1,target:3}];
+ assert.match(ctx.eventsScreen(),/领取 40 积分/);
+ assert.match(ctx.eventsScreen(),/获胜 3 场 · 1 \/ 3/);
+ assert.equal((ctx.campaignForm().match(/type="checkbox" name="mode"/g)||[]).length,6);
 });

@@ -468,6 +468,16 @@ class Rules(unittest.TestCase):
             chosen=cards([6]*5+[8,8,8,9],prefix='a')+cards([14],'S','w')
             self.assertTrue(any(c['kind']=='六带四' for c in interpretations(chosen,mode,3)))
 
+    def test_airplane_precedes_repeated_pairs(self):
+        for mode in ('standard','trio'):
+            g=table(mode)
+            ranks=[5]*4+[6]*4
+            self.assertEqual(classify(ranks,mode)['kind'],'四张飞机')
+            self.assertEqual(g.validate_play(0,cards(ranks))[0]['kind'],'四张飞机')
+            g.last={**classify([4]*4+[8]*4,mode),'special':'play'}
+            g.last_seat=1
+            self.assertEqual(g.validate_play(0,cards(ranks))[0]['kind'],'四带两对')
+
     def test_repeated_wing_pairs_and_default_pair_priority(self):
         for mode in ('standard','trio'):
             for ranks, label in (([6]*6+[17]*4+[7]*4,'六带四对'),([6]*4+[14]*2,'四带一对'),

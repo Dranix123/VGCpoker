@@ -85,7 +85,7 @@ def wide_airplanes(ranks, counts, single_wings):
                 if units: label += '带' + numerals.get(units, str(units)) + ('对' if paired else '单')
                 yield dict(kind=label, n=n, value=body[-1], power=0, ranks=ranks, bodySize=size, bodyWidth=width)
 
-def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)):
+def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14), prefer_plane=True):
     n = len(ranks)
     if not n or 18 in ranks: return None
     counts = Counter(ranks)
@@ -110,7 +110,7 @@ def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)
     if mode == 'landlord' and n == 5 and vals == [2, 3]: return result('三带一对', strength(next(r for r in keys if counts[r] == 3), main, mode))
     if mode not in ('landlord', 'basic'):
         numerals = {1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八', 9: '九', 10: '十'}
-        if len(keys) == 2 and vals[0] == vals[1] and vals[0] >= 4:
+        if prefer_plane and len(keys) == 2 and vals[0] == vals[1] and vals[0] >= 4:
             airplane = next(wide_airplanes(ranks, Counter(map(printed_rank, ranks)), single_wings), None)
             if airplane: return airplane
         for rank in keys:
@@ -122,6 +122,9 @@ def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)
             if not 1 <= count <= body - 2: continue
             units = '两' if paired and count == 2 else numerals.get(count, str(count))
             kind = numerals.get(body, str(body)) + '带' + units + ('对' if paired else '')
+            if prefer_plane and len(keys)>=2 and vals[-2]>=3:
+                plane = next(airplane_wings(ranks, mode), None) or next(wide_airplanes(ranks, Counter(map(printed_rank,ranks)), single_wings), None)
+                if plane: return plane
             return result(kind, strength(rank, main, mode))
     if mode != 'landlord':
         counts = Counter(map(printed_rank, ranks))
@@ -149,6 +152,9 @@ def classifications(ranks, mode, main, pattern=(4, 14)):
     for singles in (False, True) if mode in ('standard', 'trio') else (False,):
         combo = classify(ranks, mode, main, single_wings=singles, pattern=pattern)
         if combo and combo not in result: result.append(combo)
+        if combo and mode in ('standard','trio') and '飞机' in combo['kind']:
+            carried = classify(ranks, mode, main, single_wings=singles, pattern=pattern, prefer_plane=False)
+            if carried and carried not in result: result.append(carried)
     return result
 
 def wildcard_rank(value):
@@ -690,7 +696,7 @@ class Game:
             kind = {'cross': '叉', 'hook': '勾', 'dot': '死点' if direct else '点',
                     'press': '压', 'dead': '死压', 'dead4': '进阶死压', 'hui': '回'}[action]
             return {**c, 'baseKind': c['kind'], 'kind': kind}, direct
-        for combo in sorted(combos, key=lambda c: (c['power'], c['value'])):
+        for combo in sorted(combos, key=lambda c: (c['power'], '飞机' not in c['kind'], c['value'])):
             if not old: return combo, False
             if combo['power']:
                 if not old['power'] or (combo['power'], combo['value']) > (old['power'], old['value']): return combo, False
