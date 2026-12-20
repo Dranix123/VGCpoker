@@ -47,7 +47,8 @@ class ConveyorRound(Game):
         self.all_cards = {c['id']: c for c in self.pile}
         self.discard = []
         self.destroyed = []
-        self.urgent_uses = {}
+        self.urgent_uses = 0
+        self.rotations = {}
         self.hands = [[] for _ in players]
         self.zones = [[] for _ in players]
         self.resources = [dict(money=0, blood=0, boost=0, ban=0, shield=0, turns=0, turnStart=0, debt=0, suits=[], skillBan=0, prison=0, inspire=0, cycleGains=0) for _ in players]
@@ -246,7 +247,7 @@ class ConveyorRound(Game):
         return 16 if rank == self.main else {16: 17, 17: 18, 18: 0}.get(rank, printed_rank(rank))
 
     def visible_hand(self, seat):
-        return [{**card, 'effective':self.effective_rank(seat, card['rank']), 'urgentUses':self.urgent_uses.get(card['id'], 0)} for card in super().visible_hand(seat)]
+        return [{**card, 'effective':self.effective_rank(seat, card['rank']), 'urgentUses':self.urgent_uses if card['rank']==18 else 0} for card in super().visible_hand(seat)]
 
     def card_value(self, seat, card):
         return self.rank_value(self.effective_rank(seat, card['rank']))
@@ -784,15 +785,18 @@ class ConveyorRound(Game):
         if 'party' in effects and not r['party']:r['ban']=4
         if 'ban' in effects and not r['ban'] and not r['party']:
             card=self.draw_card()
-            if not card:return
-            self.discard.append(card)
+            virtual=card is None
+            if virtual:
+                card=random.choice(deck('standard'))
+            else:
+                self.discard.append(card)
             n=self.judge(seat,card).value
             mode='rank' if n<=4 or card['rank'] in (14,15) else 'extra' if n<=8 else 'bomb' if n<=12 else 'refresh'
             if card['rank']>=16:mode='refresh'
             for other in self.active():
                 if not self.resources[other]['party']:self.resources[other].update(party=4,partyMode=mode)
             effect={'rank':'手牌增加3级','extra':'额外抽4张','bomb':'三张起炸','refresh':'换手牌'}[mode]
-            self.announce(self.name(seat)+'狂欢判定：'+card_name(card)+'，'+effect+'，持续4回合。')
+            self.announce(self.name(seat)+'狂欢判定：'+('（虚拟牌）' if virtual else '')+card_name(card)+'，'+effect+'，持续4回合。')
 
     def deal_after_action(self, seat, played, effects):
         state, key = self.resources[seat], self.active_skill(seat)
@@ -1140,7 +1144,7 @@ class ConveyorRound(Game):
         labels = {'draw':'加牌','discard':'弃牌','ban':'禁手','shield':'免发牌','maximum':'弃最大牌','silence':'封禁技能','judge-boost':'判定点数与花色强化','rotate':'轮换并销毁'}
         if len(urgent) != 1 or effect not in labels: raise RuleError('选择一张急牌并选择效果。')
         rest = [c for c in chosen if c not in urgent]
-        if self.urgent_uses.get(urgent[0]['id'], 0) >= 3 and effect != 'rotate': raise RuleError('这张急牌已使用三次，必须轮换并销毁。')
+        if self.urgent_uses >= 3 and effect != 'rotate': raise RuleError('急牌共享额度已用完，必须轮换并销毁。')
         target = args.get('target')
         targeted = effect in ('draw', 'ban', 'maximum', 'silence')
         if targeted and target not in self.active(): raise RuleError('请选择在场目标。')
@@ -1149,8 +1153,11 @@ class ConveyorRound(Game):
         direction = args.get('direction', 'counterclockwise')
         if effect == 'rotate' and direction not in ('clockwise', 'counterclockwise'): raise RuleError('轮换方向无效。')
         self.take(seat, urgent, None if effect == 'rotate' else 'bottom')
-        if effect == 'rotate': self.destroyed.extend(urgent)
-        else: self.urgent_uses[urgent[0]['id']] = self.urgent_uses.get(urgent[0]['id'], 0) + 1
+        if effect == 'rotate':
+            self.destroyed.extend(urgent)
+            self.urgent_uses = 0
+        else:
+            self.urgent_uses += 1
         if rest: self.take(seat, rest)
         for s in self.active():
             if self.skill(s,'chase_force'):
@@ -1172,6 +1179,8 @@ class ConveyorRound(Game):
             step = 1 if direction == 'clockwise' else -1
             for i, source in enumerate(ring):
                 destination = ring[(i + step) % len(ring)]
+                prior = self.rotations.get(destination, {})
+                self.rotations[destination] = dict(number=prior.get('number',0)+1, source=self.name(source))
                 fixed = fixed_hands[destination]
                 self.hands[destination] = fixed + [c for c in before[source] if c not in fixed_hands[source]]
             eligible = [card for card in self.discard if card['rank'] != 18]
@@ -1179,8 +1188,7 @@ class ConveyorRound(Game):
             self.destroyed.extend(c for c in self.discard if c['rank']!=18)
             self.discard=[c for c in self.discard if c['rank']==18]
             for s in ring:
-                received = self.hands[s][:]; self.hands[s] = []
-                self.receive(s, received, mirror=False, exchange=True)
+                # Rotation moves existing hands without triggering acquisition skills.
                 self.finish(s)
         self.finish(seat)
         if self.turn in self.finished and self.phase != 'over': self.turn = self.next_seat(self.turn)
@@ -1317,7 +1325,7 @@ class ConveyorRound(Game):
                 self.offer(seat,'miss','投骰失败：选择抓牌数',maximum=5)
         elif key == 'trade':
             if len(cards) != 1: raise RuleError('请选择一张王、主牌或 2。')
-            rank = self.effective_rank(seat, cards[0]['rank'])
+            rank = cards[0]['rank']
             count = 6 if rank in (16, 17) else 5 if rank == self.main else 4 if rank == 15 else 0
             if not count: raise RuleError('请选择一张王、主牌或 2。')
             if not self.can_draw(self.draw_limit(seat, count)): raise RuleError('牌堆不足，无法换牌。')
@@ -1598,7 +1606,7 @@ class ConveyorRound(Game):
             if self.resources[seat]['ban'] or self.must_scavenge(seat): return {'action':'pass'}
             urgent = next((c for c in self.hands[seat] if self.effective_rank(seat, c['rank']) == 18), None)
             if urgent:
-                if self.urgent_uses.get(urgent['id'], 0) >= 3: return dict(action='urgent', ids=[urgent['id']], effect='rotate')
+                if self.urgent_uses >= 3: return dict(action='urgent', ids=[urgent['id']], effect='rotate')
                 others = sorted((s for s in self.active() if self.owners[s] != self.owners[seat] and not self.protected(s)), key=lambda s: len(self.hands[s]))
                 if 1 < len(self.hands[seat]) <= 3:
                     return dict(action='urgent', ids=[urgent['id']] + [c['id'] for c in self.hands[seat] if self.effective_rank(seat, c['rank']) != 18][:len(self.hands[seat])-2], effect='discard')
@@ -1831,7 +1839,7 @@ class ConveyorGame:
         if view['response']: view['response']['key'] = str(actor) + '/' + str(view['response']['key'])
         q = c.pending[0] if c.pending else None
         own_q = q if q and q['seat'] == actor else None
-        view['conveyor'] = dict(gradeChanges=[c.scores[owner] - c.initial_scores[owner] for owner in range(4)], actor=actor, turnActor=c.turn, confirmationActors=c.confirmation_seats(), revealActors=c.reveals, skill=c.skills[actor] if actor is not None else None,
+        view['conveyor'] = dict(rotation=c.rotations.get(actor), gradeChanges=[c.scores[owner] - c.initial_scores[owner] for owner in range(4)], actor=actor, turnActor=c.turn, confirmationActors=c.confirmation_seats(), revealActors=c.reveals, skill=c.skills[actor] if actor is not None else None,
             pile=len(c.pile), discard=len(c.discard), directPending=bool(c.direct_passes), drafted=actor in c.drafted if actor is not None else False,
             keep=min(c.keep_counts[actor] // 2 if c.skill(actor, 'twins') else c.keep_counts[actor], len(c.hands[actor])) if actor is not None else 0,
             zone=copy.deepcopy(c.zones[actor]) if actor is not None else [],
