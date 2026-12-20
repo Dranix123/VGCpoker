@@ -1187,3 +1187,10 @@ footer{gap:24px}
 .reward-list{display:grid;gap:12px;min-width:0}
 .tier-actions{display:flex;gap:8px;flex-wrap:wrap}
 .reward-list fieldset{display:grid;gap:10px}
+
+#bonus-form [hidden]{display:none}
+#view .hand .card .effective-rank,.choice-cards .card .effective-rank{top:auto;right:auto;bottom:3px;left:2px;z-index:2;font-weight:800;padding:1px 2px;border:0;border-radius:3px}
+
+#toast{white-space:pre-line;line-height:1.65;width:max-content;overflow-wrap:anywhere}
+#toast.show{max-height:65vh;overflow-y:auto;pointer-events:auto}
+#bonus-form :is(input,select,label){min-width:0;max-width:100%}

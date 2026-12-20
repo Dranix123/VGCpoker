@@ -245,7 +245,7 @@ def skill_moves(core, actor, ordinary):
         yield dict(action='skill')
     elif key == 'trade':
         for card in hand:
-            rank = core.effective_rank(actor, card['rank'])
+            rank = card['rank']
             count = 6 if rank in (16, 17) else 5 if rank == core.main else 4 if rank == 15 else 0
             if count and core.can_draw(core.draw_limit(actor, count)):
                 yield dict(action='skill', ids=[card['id']])
@@ -270,7 +270,7 @@ def urgent_moves(core, actor, conveyor):
             continue
         for direction in ('counterclockwise', 'clockwise'):
             yield dict(action='urgent', ids=[card_id], effect='rotate', direction=direction)
-        if core.urgent_uses.get(card_id, 0) >= 3:
+        if core.urgent_uses >= 3:
             continue
         for effect in ('shield', 'judge-boost'):
             yield dict(action='urgent', ids=[card_id], effect=effect)

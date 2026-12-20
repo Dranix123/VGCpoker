@@ -142,6 +142,14 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(c.validate_play(0,c.hands[0][:3])[0]['power'],4)
         for _ in range(4):c.tick_effects(0,{'party'})
         self.assertEqual(c.resources[0]['ban'],4)
+        for seat in (1,2,3):
+            for _ in range(4): c.tick_effects(seat,{'party'})
+        c.discard.extend(c.pile);c.pile.clear()
+        with patch('conveyor.random.choice',return_value=dict(rank=6,suit='S')):
+            for _ in range(4): c.tick_effects(0,{'ban'})
+        self.assertEqual([r['party'] for r in c.resources],[4]*4)
+        self.assertEqual(c.resources[0]['partyMode'],'extra')
+        self.assertEqual(c.judgment_cards[0][-1],dict(rank=6,suit='S'))
         self.conservation(g)
 
     def test_catalog_and_selection(self):
@@ -524,16 +532,19 @@ class ConveyorRules(unittest.TestCase):
                 if effect=='rotate':self.assertEqual(c.destroyed[0]['rank'],18)
                 else:self.assertEqual(c.pile[-1]['rank'],18)
 
-    def test_urgent_limit_belongs_to_each_physical_card_and_rotation_destroys_it(self):
+    def test_urgent_limit_shared_until_rotation(self):
         g=self.game();c=self.table(g,[[18,18,8],[9],[10],[11]])
         first,second=[card['id'] for card in c.hands[0][:2]]
-        for _ in range(3):
-            g.action(0,'urgent',[first],effect='shield')
-            card=next(card for card in c.pile if card['id']==first);c.pile.remove(card);c.hands[0].append(card)
-        g.action(0,'urgent',[second],effect='ban',target=1)
-        self.assertEqual(c.urgent_uses,{first:3,second:1})
+        for key in (first,second,first):
+            g.action(0,'urgent',[key],effect='shield')
+            card=next(card for card in c.pile if card['id']==key);c.pile.remove(card);c.hands[0].append(card)
+        self.assertEqual(c.urgent_uses,3)
+        with self.assertRaises(RuleError):g.action(0,'urgent',[second],effect='shield')
         with self.assertRaises(RuleError):g.action(0,'urgent',[first],effect='shield')
         g.action(0,'urgent',[first],effect='rotate')
+        self.assertEqual(c.urgent_uses,0)
+        g.action(0,'urgent',[second],effect='shield')
+        self.assertEqual(c.urgent_uses,1)
         self.assertEqual([card['id'] for card in c.destroyed],[first])
         self.assertNotIn(first,[card['id'] for hand in c.hands for card in hand]+[card['id'] for card in c.pile+c.discard])
         self.conservation(g)
@@ -616,6 +627,24 @@ class ConveyorRules(unittest.TestCase):
         for _ in range(2):g.action(0,'urgent',[c.hands[0][0]['id']],effect='ban',target=1)
         self.assertEqual(c.resources[1]['ban'],0)
         self.assertEqual(c.turn,0)
+
+    def test_rotation_does_not_count_as_acquisition(self):
+        g=self.game('encourage','imprison','coerce','gift')
+        c=self.table(g,[[18,4],[7,7],[8,18],[9,10]])
+        before=c.resources[2]['coerce']
+        g.action(0,'urgent',[c.hands[0][0]['id']],effect='rotate',direction='clockwise')
+        self.assertEqual(g.view(0)['conveyor']['rotation']['source'],c.name(3))
+        self.assertEqual(c.resources[0]['inspire'],0)
+        self.assertEqual(c.resources[2]['coerce'],before)
+        self.assertFalse(any(r['prison'] or r['ban'] for r in c.resources))
+        self.conservation(g)
+
+    def test_trade_ignores_rank_adjustment(self):
+        g=self.game('trade');c=self.table(g,[[15,14,4],[7],[8],[9]])
+        c.resources[0]['bonus']=1
+        with self.assertRaises(RuleError):g.action(0,'skill',[c.hands[0][1]['id']])
+        g.action(0,'skill',[c.hands[0][0]['id']])
+        self.assertEqual(len(c.hands[0]),6)
 
     def test_urgent_rotation_excludes_anchor_and_held_urgent(self):
         g=self.game('balance','anchor');c=self.table(g,[[18,4],[7],[8,18],[9]])

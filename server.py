@@ -71,6 +71,21 @@ def initialize():
         CREATE TABLE IF NOT EXISTS results(id TEXT PRIMARY KEY, room TEXT NOT NULL, mode TEXT NOT NULL, outcome TEXT NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS rating_events(result_id TEXT NOT NULL REFERENCES results(id), user_id INTEGER NOT NULL REFERENCES users(id), delta INTEGER NOT NULL, PRIMARY KEY(result_id,user_id));
         ''')
+        c.execute('BEGIN IMMEDIATE')
+        columns={r[1] for r in c.execute('PRAGMA table_info(checkin_extras)')}
+        legacy=columns and 'deadline' not in columns
+        if legacy: c.execute('ALTER TABLE checkin_extras RENAME TO legacy_checkin_extras')
+        c.execute('''CREATE TABLE IF NOT EXISTS checkin_extras(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, deadline TEXT NOT NULL,
+            rule TEXT NOT NULL, target INTEGER NOT NULL, kind TEXT NOT NULL, reward TEXT NOT NULL,
+            UNIQUE(day,deadline,rule,target,kind,reward))''')
+        if legacy:
+            c.execute("INSERT INTO checkin_extras SELECT id,day,day,'total',1,kind,reward FROM legacy_checkin_extras")
+            c.execute('DROP TABLE legacy_checkin_extras')
+        c.execute('''CREATE TABLE IF NOT EXISTS checkin_progress(
+            extra INTEGER REFERENCES checkin_extras(id) ON DELETE CASCADE,
+            user_id INTEGER REFERENCES users(id), last_day TEXT NOT NULL, days INTEGER NOT NULL,
+            PRIMARY KEY(extra,user_id))''')
         if 'title' not in {row[1] for row in c.execute('PRAGMA table_info(users)')}:
             c.execute("ALTER TABLE users ADD COLUMN title TEXT NOT NULL DEFAULT ''")
         DISABLED.clear()
@@ -95,6 +110,28 @@ def checkin_status(row, today):
     return status
 
 
+def edit_checkin_extra(user, body, delete=False):
+    if not skill_admin(user): raise RuleError('需要管理员权限。')
+    with db() as c:
+        if delete:
+            key=body.get('id')
+            if type(key)!=int or not c.execute('DELETE FROM checkin_extras WHERE id=?',(key,)).rowcount:
+                raise RuleError('该奖励不存在。')
+            return
+        try:
+            day=datetime.strptime(body.get('day'),'%Y-%m-%d').date()
+            deadline=datetime.strptime(body.get('deadline',body.get('day')),'%Y-%m-%d').date()
+        except (TypeError,ValueError): raise RuleError('请选择签到日期。')
+        if day<checkin_day(): raise RuleError('请选择今天或之后的日期。')
+        rule,target=body.get('rule','total'),body.get('target',1)
+        if rule not in ('total','streak'): raise RuleError('请选择累计或连续签到。')
+        if type(target)!=int or not 1<=target<=(deadline-day).days+1:
+            raise RuleError('目标天数须为正整数，且不能超过签到日期范围。')
+        kind=body.get('kind')
+        reward=validate_reward(kind,body.get('reward'))
+        if not c.execute('INSERT OR IGNORE INTO checkin_extras(day,deadline,rule,target,kind,reward) VALUES(?,?,?,?,?,?)',
+                         (day.isoformat(),deadline.isoformat(),rule,target,kind,reward)).rowcount: raise RuleError('已有相同的签到奖励。')
+
 def daily_checkin(uid):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
@@ -105,6 +142,35 @@ def daily_checkin(uid):
         streak = status['streak'] + 1
         reward = (30 + secrets.randbelow(31)) * (2 if streak >= 7 else 1)
         reward += status.get('returnBonus', 0)
+        extras=[]
+        hints=[]
+        active=c.execute('''SELECT e.*,p.last_day,COALESCE(p.days,0) AS days FROM checkin_extras e
+            LEFT JOIN checkin_progress p ON p.extra=e.id AND p.user_id=?
+            WHERE ? BETWEEN e.day AND e.deadline ORDER BY e.deadline,e.id''',(uid,today.isoformat())).fetchall()
+        for item in active:
+            days=item['days']
+            if days>=item['target']: continue
+            consecutive=item['rule']=='streak'
+            if consecutive and item['last_day']!=(today-timedelta(days=1)).isoformat(): days=0
+            days+=1
+            c.execute('''INSERT INTO checkin_progress VALUES(?,?,?,?) ON CONFLICT(extra,user_id)
+                DO UPDATE SET last_day=excluded.last_day,days=excluded.days''',(item['id'],uid,today.isoformat(),days))
+            kind,value=item['kind'],item['reward']
+            left=item['target']-days
+            if left:
+                label=value+' 积分' if kind=='points' else ('称号「' if kind=='titles' else '特效「')+value+'」'
+                prefix=item['deadline']+' 截止 · '
+                if left>(datetime.fromisoformat(item['deadline']).date()-today).days:
+                    hints.append(prefix+label+' 剩余天数不足，已无法达成')
+                else:
+                    hints.append(prefix+('再连续签到' if consecutive else '再签到')+str(left)+'天可以获得'+label)
+                continue
+            if kind=='points': reward+=int(value)
+            elif kind=='titles': c.execute('INSERT OR IGNORE INTO title_grants VALUES(?,?)',(uid,value))
+            else: c.execute('INSERT OR IGNORE INTO effects(user_id,effect) VALUES(?,?)',(uid,value))
+            extras.append(value+' 积分' if kind=='points' else value)
+        if hints: status['hints']=hints
+        if extras: status['extras']=extras
         c.execute("""INSERT INTO daily_checkins VALUES(?,?,?,?)
                      ON CONFLICT(user_id) DO UPDATE SET day=excluded.day, streak=excluded.streak, reward=excluded.reward""",
                   (uid, today.isoformat(), streak, reward))
@@ -114,7 +180,7 @@ def daily_checkin(uid):
 
 DISABLED = set()
 SHOP = {
-    'effects': {'星芒绽放': 1500, '碧波涟漪': 1500, '红枫飞舞': 1500, '彩带': None},
+    'effects': {'星芒绽放': 1500, '碧波涟漪': 1500, '红枫飞舞': 1500, '彩带': None, '冰晶飘雪': None, '流萤夜光': None, '紫电穿云': None},
     'titles': {'银笔高手': 1100, '黑金大师': 1400, '牌桌宗师': 1800, '无冕传奇': 2400},
 }
 
@@ -603,6 +669,7 @@ def perform_game_action(room, seat, move):
     if items: queue_audio(room, items)
 
 CHAT_PHRASES = (
+    '恶性bug！！！','四个10你出',
     '回上不管你',
     '悲', '你能秒我？', '你可以来点核', '爽！爽爽爽！', 'どうぞ。',
     '白居易！', '那我就跑了。', '急了。', '脑子不清醒？',
@@ -875,10 +942,11 @@ class Handler(BaseHTTPRequestHandler):
                         if room and not room['options'].get('allowSpectators'): room = None
                         if not room: WATCHING.pop(user['id'], None)
                     with db() as c:
+                        extras = [dict(r) for r in c.execute('SELECT * FROM checkin_extras ORDER BY day,id')] if skill_admin(user) else None
                         campaigns = campaign_list(c,user['id'])
                         anniversary = anniversary_status(c,user['id'])
                         checkin = checkin_status(c.execute('SELECT * FROM daily_checkins WHERE user_id=?', (user['id'],)).fetchone(), checkin_day())
-                    return self.respond({'campaigns': campaigns, 'anniversary': anniversary, 'checkin': checkin, 'matchCounts': match_counts(), 'features': {'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'shop': SHOP, 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
+                    return self.respond({'campaigns': campaigns, 'anniversary': anniversary, 'checkin': checkin, 'matchCounts': match_counts(), 'features': {**({'checkinExtras':extras,'today':checkin_day().isoformat()} if extras is not None else {}), 'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'shop': SHOP, 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
                 if not user: return self.respond({'error': '请先登录。'}, 401)
                 if path == '/api/leaderboard':
                     target = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('roomPlayer')
@@ -978,6 +1046,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'ok':True})
         if path == '/api/anniversary-claim':
             return self.respond({'reward':claim_anniversary(uid)})
+        if path in ('/api/checkin-extra','/api/checkin-extra-delete'):
+            edit_checkin_extra(user,b,path.endswith('-delete'))
+            return self.respond({'ok':True})
         if path == '/api/checkin':
             return self.respond({'checkin': daily_checkin(uid)})
         if path == '/api/logout':

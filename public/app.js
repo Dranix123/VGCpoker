@@ -51,7 +51,7 @@ function ribbonBurst(board){
   setTimeout(()=>burst.remove(),700);
 }
 const modal = $('#modal');
-function toast(message) { $('#toast').textContent = message; $('#toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 3500); }
+function toast(message, duration=3500) { $('#toast').textContent = message; $('#toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('show'), duration); }
 const debugEnabled=typeof location!=='undefined'&&new URLSearchParams(location.search).has('debug');
 const debugActions=[];
 function updateDebugPanel(r){
@@ -147,7 +147,7 @@ function card(c, interactive=false, g=null) {
   const ascended=changed&&g?.conveyor?.skill==='ascend';
   const effectiveLabel=(g?.mode==='conveyor'&&c.effective===g.main?'主':'')+ranks[c.effective];
   const rankMark=changed?`<span class="effective-rank${ascended?' ascended-rank':''}">${ascended?'':'→ '}${effectiveLabel}</span>`:'';
-  const label = `${ranks[c.rank]}${suits[c.suit]}`+(changed?'，实际点数 '+effectiveLabel:'')+(urgentUses===null?'':`，已使用 ${urgentUses} 次${urgentUses>=3?'，下次必须轮换销毁':''}`);
+  const label = `${ranks[c.rank]}${suits[c.suit]}`+(changed?'，实际点数 '+effectiveLabel:'')+(urgentUses===null?'':`，共享额度已使用 ${urgentUses} 次${urgentUses>=3?'，下次必须轮换销毁':''}`);
   return `<${interactive?'button':'div'} class="card ${red?'red':''} ${c.rank>=16?'joker':''} ${selected.has(c.id)&&interactive?'selected':''} ${wild?'wild':''} ${g&&g.mode!=='landlord'&&c.rank===g.main?'main-card':''}" ${interactive?`data-card="${esc(c.id)}" aria-pressed="${selected.has(c.id)}" aria-label="${esc(label)}${wild?'，混子':''}"`:''}><span class="card-rank">${ranks[c.rank]}</span><span class="card-suit">${c.rank>=16?'':suits[c.suit]}</span><span class="card-center">${c.rank>=16?(c.rank===18?'↗':'✦'):suits[c.suit]}</span>${rankMark}${urgentUses===null?'':`<span class="urgent-count" title="${esc(label)}">${urgentUses}/3</span>`}<span class="card-bottom">${ranks[c.rank]}${suits[c.suit]}</span></${interactive?'button':'div'}>`;
 }
 function render() {
@@ -165,10 +165,16 @@ function render() {
   document.body.classList.toggle('hand-choice-phase',!!g?.conveyor?.choice&&!g.conveyor.choice.cards&&conveyorHandChoices.has(g.conveyor.choice.kind));
   const live=g?.phase==='play'&&!r.spectator;
   if(!live)lastReminder=null;
+  const rotation=g?.conveyor?.rotation;
+  if(rotation&&!r.spectator){
+    const id=[r.matchId,rotation.number,rotation.source].join('/');
+    if(lastRotation!==id)toast('急牌轮换：你拿到了'+rotation.source+'的手牌');
+    lastRotation=id;
+  }
   const roomKey=live?{...r,audioWaiting:undefined,audioEvent:undefined,game:{
     ...g,autoPassSeconds:undefined,priorityClock:g.priorityClock&&{mine:g.priorityClock.mine}
   }}:r;
-  const key = JSON.stringify([u,roomKey,screen,settingsTab,state.checkin,state.anniversary,state.campaigns,state.preferences,state.features?.playtest,state.features?.skillAdmin,state.features?.conveyorSkills?.filter(s=>s.disabled),screen==='create'?state.matchCounts:null]);
+  const key = JSON.stringify([u,roomKey,screen,settingsTab,state.checkin,state.anniversary,state.campaigns,state.features?.checkinExtras,state.preferences,state.features?.playtest,state.features?.skillAdmin,state.features?.conveyorSkills?.filter(s=>s.disabled),screen==='create'?state.matchCounts:null]);
   if(key===renderedKey){
     if(live){
       const clock=$('.priority-clock');
@@ -236,7 +242,7 @@ function render() {
 
 }
 function titleBadge(title){return `<strong class="title-badge">${esc(title)}</strong>`;}
-const shopArt={'彩带':'🎊','星芒绽放':'✦','碧波涟漪':'◎','红枫飞舞':'🍁','银笔高手':'♠','黑金大师':'♣','牌桌宗师':'♦','无冕传奇':'♛'};
+const shopArt={'冰晶飘雪':'❄','流萤夜光':'●','紫电穿云':'ϟ','彩带':'🎊','星芒绽放':'✦','碧波涟漪':'◎','红枫飞舞':'🍁','银笔高手':'♠','黑金大师':'♣','牌桌宗师':'♦','无冕传奇':'♛'};
 function shopScreen(equipment=false){
  const u=state.user;
  if(!u)return lobby();
@@ -249,7 +255,7 @@ function shopScreen(equipment=false){
    const fx=group==='effects',owned=u[group].includes(name),active=(fx?u.effect:u.title)===name;
    const milestone=fx&&name==='彩带'?7:!fx&&name==='五年的陪伴'?15:0;
    const activity=state.campaigns?.find(c=>c.active&&c.tiers?.some(t=>t.kind===group&&t.reward===name));
-   const source=activity?'活动 · '+activity.name:name==='2027跨年纪念'?'活动奖励':milestone?(state.anniversary?.active===false?'五周年预热 · 活动已结束':'五周年预热 · 完成 '+milestone+' 场对局')
+   const source=fx&&price==null&&name!=='彩带'?'其他':activity?'活动 · '+activity.name:name==='2027跨年纪念'?'活动奖励':milestone?(state.anniversary?.active===false?'五周年预热 · 活动已结束':'五周年预热 · 完成 '+milestone+' 场对局')
     :typeof price==='number'?'商城购买 · '+price+' 积分':name==='墨线新秀'?'注册即得':'服务器发放';
    const status=equipment?(active?'已装备':owned?'已拥有':source):price==null?source:owned?'已拥有':price+' 积分';
    const action=equipment?(owned?(active?'remove':'equip'):''):owned||price==null?'':'buy';
@@ -282,6 +288,15 @@ function playCosmetic(name,target){
   el.style.fontSize=size+'px';
   if(wave)Object.assign(el.style,{width:size+'px',height:size+'px',border:'2px solid #72efff',borderRadius:'50%',boxShadow:'0 0 9px #00c9ed,inset 0 0 8px #00c9ed'});
   else el.textContent=shopArt[name];
+  if(['冰晶飘雪','流萤夜光','紫电穿云'].includes(name)){
+   const x=radius*Math.cos(a),y=radius*Math.sin(a);
+   const snow=name==='冰晶飘雪',fire=name==='流萤夜光';
+   el.style.color=snow?'#bdeeff':fire?'#dcff77':'#cd97ff';
+   el.style.textShadow='0 0 9px currentColor,0 0 18px currentColor';
+   const path=snow?[[x,-radius,0],[x+18,0,120],[x,radius,230]]:fire?[[x,y,.1],[x*.65,y-22,.38],[x+12,y-60,.08]]:[[0,0,.2],[x*.6,y*.6,1.6],[x,y,.6]];
+   el.animate(path.map(([dx,dy,v],j)=>({transform:`translate(${dx}px,${dy}px) ${snow?'rotate('+v+'deg)':'scale('+v+')'}`,opacity:j===1?1:0})),{duration:snow?1040:fire?850:360,delay:i*(snow?16:28)});
+   continue;
+  }
   const start=leaf?`translate(${radius*Math.cos(a)}px,${-radius}px) rotate(${i*30}deg)`:'scale(.1)';
   const end=wave?'scale(4)':leaf?`translate(${radius*(Math.cos(a)+.35)}px,${radius}px) rotate(${i*30+240}deg)`:`translate(${radius*Math.cos(a)}px,${radius*Math.sin(a)}px) rotate(90deg) scale(.45)`;
   el.animate([{transform:start,opacity:0},{opacity:1,offset:.2},{opacity:1,offset:.6},{transform:end,opacity:0}],{duration:leaf?1100:750,delay:wave?i*145:i*12,easing:leaf?'ease-in-out':'ease-out'});
@@ -313,6 +328,16 @@ function campaignForm(){
  <p class="form-error" role="alert"></p><div class="phase-actions"><button type="button" class="secondary" data-action="close">取消</button><button type="submit" class="primary">发布活动</button></div></form>`;
 }
 document.addEventListener('change',e=>{
+ if(e.target.matches('#bonus-form [name=day]')){
+  const end=e.target.form.elements.deadline;
+  end.min=e.target.value;
+  if(end.value<end.min)end.value=end.min;
+ }
+ if(e.target.matches('#bonus-form select[name=kind]')){
+  const field=e.target.form.elements.amount;
+  field.disabled=field.parentElement.hidden=e.target.value!=='points';
+  return;
+ }
  if(!e.target.matches('#campaign-form [name=rule]'))return;
  const input=e.target.closest('[data-tier]').querySelector('[name=target]');
  input.disabled=input.parentElement.hidden=e.target.value.startsWith('each-');
@@ -369,15 +394,26 @@ function dailyCheckinButton(){
 }
 function flowScreen(){
  const single=screen==='single';
- return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.0.3','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
+ return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.0.4','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
 }
 function settingsScreen(){
  const u=state.user, pref=state.preferences||{};
  const tabs=[['account','账号信息'],['audio','声音'],['api','模型 API'],['archive','积分与战绩']];
  if(u&&state.features?.playtest)tabs.push(['playtest','自动对局']);
- if(u&&state.features?.skillAdmin)tabs.push(['skills','临时禁用技能']);
+ if(u&&state.features?.skillAdmin)tabs.push(['skills','临时禁用技能'],['bonus','额外签到奖励']);
  let content='';
- if(settingsTab==='skills'&&u&&state.features?.skillAdmin)content=`<h2>临时禁用技能</h2><p class="modal-desc">勾选即禁用，取消勾选即可恢复。对所有房间的新选技生效，已开局的技能保留。</p><div class="admin-skills">${state.features.conveyorSkills.map(s=>`<label class="checkbox"><input type="checkbox" data-admin-skill="${esc(s.id)}" ${s.disabled?'checked':''}>${esc(s.name)}</label>`).join('')}</div>`;
+ if(settingsTab==='bonus'&&u&&state.features?.skillAdmin){
+  const opts=(kind,items)=>items.map(v=>`<option value="${kind}|${esc(v)}">${esc(v)}</option>`).join('');
+  content=`<h2>额外签到奖励</h2><p>按北京时间统计，含起止日。断签只重置连续进度。每项达标自动发放一次，同一天可叠加多项奖励。额外积分不翻倍，删除不追回已领取奖励。</p>
+  <form class="form" id="bonus-form"><div class="campaign-pair"><label>开始日期<input type="date" name="day" min="${state.features.today}" value="${state.features.today}" required></label>
+  <label>截止日期<input type="date" name="deadline" min="${state.features.today}" value="${state.features.today}" required></label></div>
+  <div class="campaign-pair"><label>获取方式<select name="rule"><option value="total">累计签到</option><option value="streak">连续签到</option></select></label>
+  <label>目标天数<input type="number" name="target" min="1" value="1" required></label></div>
+  <label>奖励<select name="kind"><option value="points">积分</option><optgroup label="特效">${opts('effects',Object.keys(state.features.shop.effects))}</optgroup><optgroup label="称号">${opts('titles',u.titleCatalog)}</optgroup></select></label>
+  <label>额外积分<input name="amount" type="number" required min="1" max="1000000" value="50"></label><p class="form-error"></p><button type="submit" class="primary">添加奖励</button></form>
+  ${state.features.checkinExtras.map(x=>`<p>${x.day===x.deadline?x.day:x.day+' 至 '+x.deadline} · ${x.rule==='streak'?'连续':'累计'}签到 ${x.target} 天 · ${esc(x.reward)}${({points:' 积分',effects:'（特效）',titles:'（称号）'})[x.kind]} <button class="text-button" data-action="delete-bonus" data-id="${x.id}">删除</button></p>`).join('')||'<p>暂无额外奖励</p>'}`;
+ }
+ else if(settingsTab==='skills'&&u&&state.features?.skillAdmin)content=`<h2>临时禁用技能</h2><p class="modal-desc">勾选即禁用，取消勾选即可恢复。对所有房间的新选技生效，已开局的技能保留。</p><div class="admin-skills">${state.features.conveyorSkills.map(s=>`<label class="checkbox"><input type="checkbox" data-admin-skill="${esc(s.id)}" ${s.disabled?'checked':''}>${esc(s.name)}</label>`).join('')}</div>`;
  else if(settingsTab==='audio')content=`<h2>声音</h2><div class="audio-controls">${[['effects','音效'],['music','音乐'],['voice','语音']].map(([key,label])=>`<label><span>${label}<output id="volume-${key}">${Math.round(gameAudio.volumes[key]*100)}%</output></span><input type="range" min="0" max="100" value="${Math.round(gameAudio.volumes[key]*100)}" data-volume="${key}" aria-label="${label}音量"></label>`).join('')}</div><div class="phase-actions"><button class="secondary" data-action="preview-effect">试听音效</button><button class="secondary" data-action="preview-voice">试听语音</button></div>`;
  else if(!u)content='<h2>请先登录</h2><p class="modal-desc">登录后管理账号、保存模型 API 和查看战绩。</p><button class="primary" data-action="auth">登录 / 注册 →</button>';
  else if(settingsTab==='account')content=`<h2>账号信息</h2><p class="modal-desc">${u.rank?titleBadge(u.rank)+' · ':''}${u.points} 积分 · ${u.games} 场真人对局</p><form class="form" id="account-form"><label>玩家昵称<input name="name" value="${esc(u.name)}" required minlength="2" maxlength="18" autocomplete="username"></label><label>当前密码<input name="currentPassword" type="password" required autocomplete="current-password" placeholder="保存信息时验证身份"></label><label>新密码<input name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="留空表示保留当前密码"></label><p class="form-note">修改密码后，其他设备的登录会话将退出。</p><p class="form-error"></p><button class="primary" type="submit">保存账号信息 →</button></form><div class="divider"></div><button class="text-button" data-action="logout">退出账号 ↗</button>`;
@@ -662,7 +698,7 @@ function selectedPlay(){
   }
   return args;
 }
-let lastReminder=null;
+let lastReminder=null, lastRotation=null;
 let previewKey='', previewTimer, previewText='';
 function refreshActionFeedback(r,g){
   const canUrgent=urgentSelected()&&(!!g.conveyor||['standard','trio'].includes(g.mode));
@@ -865,9 +901,12 @@ document.addEventListener('click',async e=>{
  }
  case 'choose-mode':requireUser(()=>showCreate(b.dataset.mode));break;
  case 'home':if(state.room){toast('请先离开当前房间再返回主菜单。');break;}closeModal();navigate('home');break;
+ case 'delete-bonus':
+   if(await mutation('checkin-extra-delete',{id:Number(b.dataset.id)})&&state.room)showSettingsModal();
+   break;
  case 'checkin':{
    const result=await mutation('checkin');
-   if(result)toast('签到获得 '+result.checkin.reward+' 积分'+(result.checkin.returnBonus?'（含回归奖励 +'+result.checkin.returnBonus+'）':'')+'，已连续 '+result.checkin.streak+' 天。');
+   if(result)toast('签到获得 '+result.checkin.reward+' 积分'+(result.checkin.returnBonus?'（含回归奖励 +'+result.checkin.returnBonus+'）':'')+(result.checkin.extras?'（含额外奖励 '+result.checkin.extras.join('、')+'）':'')+'，已连续 '+result.checkin.streak+' 天。'+(result.checkin.hints||[]).map(line=>'\n'+line).join(''),result.checkin.hints?7500+1500*result.checkin.hints.length:3500);
    break;
  }
  case 'settings':case 'settings-api':settingsTab=action==='settings-api'?'api':'account';if(state.room)showSettingsModal();else navigate('settings');break;
@@ -972,6 +1011,11 @@ document.addEventListener('submit',async e=>{
  const error=$('.form-error',f);const submit=$('button[type=submit]',f);if(submit)submit.disabled=true;
  try{
  if(f.id==='wildcard-form'){const data=new FormData(f);wildcardMap=Object.fromEntries([...data].filter(([name])=>name.startsWith('rank:')).map(([name,v])=>{const id=name.slice(5);return [id,{rank:Number(v),suit:data.get('suit:'+id)}];}));closeModal();renderedKey='';render();}
+ if(f.id==='bonus-form'){
+  const data=new FormData(f),choice=data.get('kind'),kind=choice.split('|')[0];
+  await api('checkin-extra',{day:data.get('day'),deadline:data.get('deadline'),rule:data.get('rule'),target:Number(data.get('target')),kind,reward:kind==='points'?data.get('amount'):choice.slice(kind.length+1)});
+  await sync();if(state.room)showSettingsModal();toast('签到奖励已添加');
+ }
  if(f.id==='campaign-form'){
   const data=new FormData(f);
   const tiers=[...f.querySelectorAll('[data-tier]')].map(row=>{

@@ -266,6 +266,64 @@ class ServerIntegration(unittest.TestCase):
                 c.execute('DELETE FROM daily_checkins WHERE user_id=?',(uid,))
                 c.execute('UPDATE users SET points=? WHERE id=?',(initial,uid))
 
+    def test_checkin_extra_period(self):
+        uid=self.users[0]['id']
+        admin=dict(id=uid,can_playtest=True)
+        today=server.checkin_day()
+        end=(today+timedelta(days=5)).isoformat()
+        body=dict(day=today.isoformat(),deadline=end,target=2,kind='points',reward=50)
+        with server.db() as c:
+            old=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+        try:
+            with self.assertRaises(server.RuleError):server.edit_checkin_extra(admin,dict(body,target=7))
+            server.edit_checkin_extra(admin,body)
+            server.edit_checkin_extra(admin,dict(body,rule='streak',reward=90))
+            def sign(offset):
+                with patch.object(server,'checkin_day',return_value=today+timedelta(days=offset)),patch.object(server.secrets,'randbelow',return_value=0):
+                    return server.daily_checkin(uid)
+            self.assertEqual(sign(0)['hints'],[end+' 截止 · 再签到1天可以获得50 积分',end+' 截止 · 再连续签到1天可以获得90 积分'])
+            self.assertEqual(sign(0)['reward'],30)
+            self.assertEqual(sign(2)['reward'],80)
+            self.assertEqual(sign(3)['reward'],120)
+            self.assertEqual(sign(5)['reward'],30)
+            self.assertEqual(sign(6)['reward'],30)
+        finally:
+            with server.db() as c:
+                c.execute('DELETE FROM checkin_extras')
+                c.execute('DELETE FROM daily_checkins WHERE user_id=?',(uid,))
+                c.execute('UPDATE users SET points=? WHERE id=?',(old,uid))
+
+    def test_checkin_extra_admin_only_and_once(self):
+        uid=self.users[0]['id']
+        client=self.clients[0]
+        day=server.checkin_day().isoformat()
+        body=dict(day=day,kind='points',reward=70)
+        self.assertEqual(self.request(client,'checkin-extra',body)[0],400)
+        with server.db() as c:
+            old=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone()[0]
+            c.execute('INSERT INTO playtest_access(user_id) VALUES (?)',(uid,))
+        try:
+            for kind,reward in [('points',70),('effects','冰晶飘雪'),('titles','2027跨年纪念')]:
+                self.assertEqual(self.request(client,'checkin-extra',dict(day=day,kind=kind,reward=reward))[0],200)
+            with patch.object(server.secrets,'randbelow',return_value=0):
+                for _ in range(2):self.assertEqual(server.daily_checkin(uid)['reward'],100)
+            view=self.request(client,'state')[1]
+            self.assertEqual(view['user']['points'],old+100)
+            self.assertIn('冰晶飘雪',view['user']['effects'])
+            self.assertIn('2027跨年纪念',view['user']['titles'])
+            self.assertNotIn('checkinExtras',self.request(self.clients[1],'state')[1]['features'])
+            for item in view['features']['checkinExtras']:
+                self.assertEqual(self.request(client,'checkin-extra-delete',dict(id=item['id']))[0],200)
+            self.assertFalse(self.request(client,'state')[1]['features']['checkinExtras'])
+        finally:
+            with server.db() as c:
+                c.execute('DELETE FROM checkin_extras')
+                c.execute('DELETE FROM daily_checkins WHERE user_id=?',(uid,))
+                c.execute('DELETE FROM playtest_access WHERE user_id=?',(uid,))
+                c.execute("DELETE FROM effects WHERE user_id=? AND effect='冰晶飘雪'",(uid,))
+                c.execute("DELETE FROM title_grants WHERE user_id=? AND title='2027跨年纪念'",(uid,))
+                c.execute('UPDATE users SET points=? WHERE id=?',(old,uid))
+
     def test_checkin_once_daily_doubles_from_day_seven_and_resets_after_gap(self):
         local_day = date(2026,11,26)
         client = self.clients[0]
@@ -1295,7 +1353,7 @@ class ServerIntegration(unittest.TestCase):
         revision = data['room']['revision']
         event = data['room']['audioEvent']
         presets = [
-            '回上不管你', '悲', '你能秒我？', '你可以来点核', '爽！爽爽爽！', 'どうぞ。',
+            '恶性bug！！！','四个10你出','回上不管你', '悲', '你能秒我？', '你可以来点核', '爽！爽爽爽！', 'どうぞ。',
             '白居易！', '那我就跑了。', '急了。', '脑子不清醒？',
         ]
         self.assertEqual(self.request(first, 'state')[1]['features']['chatPhrases'], presets)
