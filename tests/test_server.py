@@ -1170,6 +1170,14 @@ class ServerIntegration(unittest.TestCase):
         self.assertTrue(g.seat_plays[0]['passed'])
         self.assertEqual(room['audioEvent']['items'],[{'voice':'pass'}])
 
+    def test_standard_match_point_options(self):
+        for point in (None,6,9,14,8):
+            server.ROOMS.clear()
+            options={} if point is None else {'matchPoint':point}
+            status,data=self.request(self.clients[0],'create',dict(mode='standard',options=options))
+            self.assertEqual(status,400 if point==8 else 200)
+            if status==200:self.assertEqual(data['room']['options']['matchPoint'],point or 14)
+
     def test_advanced_options_default_on_and_allow_explicit_disable(self):
         for mode in ('standard', 'trio', 'basic', 'landlord'):
             for options in ({}, {'advancedHui': False, 'advancedDead': False}):
@@ -1278,9 +1286,17 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual(len(room['players']),4)
         self.assertTrue(room['rated'])
 
+    def test_multiplayer_match_and_watch_defaults(self):
+        for mode in server.MODES:
+            server.ROOMS.clear()
+            _,data=self.request(self.clients[0],'create',{'mode':mode})
+            self.assertTrue(data['room']['options']['allowMatching'])
+            self.assertTrue(data['room']['options']['allowSpectators'])
+
     def test_watch_permissions_closed_rooms_and_practice_rooms(self):
         host,viewer=self.clients[:2]
-        _,data=self.request(host,'create',{'mode':'standard'})
+        _,data=self.request(host,'create',{'mode':'standard','options':{'allowMatching':False,'allowSpectators':False}})
+        self.assertFalse(data['room']['options']['allowMatching'])
         code=data['room']['code']
         self.assertFalse(data['room']['options']['allowSpectators'])
         self.assertEqual(self.request(viewer,'watch',{'code':code})[0],400)

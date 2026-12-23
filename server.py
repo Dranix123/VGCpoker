@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import copy
 import hashlib
 import http.cookies
@@ -50,6 +51,7 @@ def initialize():
         c.executescript('''
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, salt TEXT NOT NULL, password TEXT NOT NULL, points INTEGER NOT NULL DEFAULT 1000, wins INTEGER NOT NULL DEFAULT 0, games INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS avatars(user_id INTEGER PRIMARY KEY REFERENCES users(id), version TEXT UNIQUE, image BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS deleted_campaigns(id INTEGER PRIMARY KEY, deleted_by INTEGER REFERENCES users(id));
         CREATE TABLE IF NOT EXISTS campaigns(
             id INTEGER PRIMARY KEY, name TEXT NOT NULL, goal TEXT NOT NULL, target INTEGER NOT NULL,
@@ -207,17 +209,38 @@ def shop_action(uid, body):
                 c.execute('UPDATE users SET title=? WHERE id=?',(item if action=='equip' else '',uid))
         else: raise RuleError('请先购买该商品。')
 
+def avatar_bytes(encoded):
+    if not isinstance(encoded,str): raise RuleError('请选择图片。')
+    image=base64.b64decode(encoded,validate=True)
+    if len(image)>1024*1024: raise RuleError('头像压缩后仍超过 1 MB。')
+    # Accept only the baseline JPEG layout produced by the canvas encoder.
+    if image.startswith(b'\xff\xd8') and image.endswith(b'\xff\xd9'):
+        pos=2
+        while pos+10<len(image) and image[pos]==255:
+            marker=image[pos+1]
+            size=int.from_bytes(image[pos+2:pos+4],'big')
+            if size<2 or pos+2+size>len(image): break
+            if marker==192:
+                if size==17 and image[pos+4:pos+10]==b'\x08\x04\x00\x04\x00\x03' and b'\xff\xda' in image[pos+19:]:
+                    return image
+                break
+            if marker not in (219,196,254,221) and not 224<=marker<=239: break
+            pos+=2+size
+    raise RuleError('头像须为 1024 × 1024 的 JPEG 图片。')
+
 def user_view(row, private=False):
     titles = ['墨线新秀']
     selected = row['title'] if 'title' in row.keys() else ''
     if private or selected:
         with db() as c:
             if private:
+                avatar=c.execute('SELECT version FROM avatars WHERE user_id=?',(row['id'],)).fetchone()
                 catalog = sorted(campaign_titles(c))
                 effects = {r[0]:r[1] for r in c.execute('SELECT effect,equipped FROM effects WHERE user_id=?',(row['id'],))}
             titles.extend(t for t, in c.execute('SELECT title FROM title_grants WHERE user_id=?', (row['id'],)) if t not in titles)
     selected = selected if selected in titles else ''
     data = dict(id=row['id'], name=row['username'], points=row['points'], rank=selected, wins=row['wins'], games=row['games'])
+    if private and avatar: data['avatar']=avatar[0]
     if private: data.update(titleCatalog=catalog, titles=titles, title=selected, effects=list(effects), effect=next((e for e in effects if effects[e]),''))
     return data
 
@@ -737,6 +760,8 @@ def room_view(room, uid):
 
     previous = room.get('game') if room.get('preparingNext') else None
     grades = [3 + score for score in previous.scores] if previous and not previous.round_complete else []
+    if room['mode']=='standard' and grades:
+        grades = [grades[i % 2] for i in range(4)]
     return {'seatGrades': grades, 'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
             'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [{k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')} for p in room['players']],
             'skills': skill_catalog(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
@@ -948,6 +973,19 @@ class Handler(BaseHTTPRequestHandler):
                         checkin = checkin_status(c.execute('SELECT * FROM daily_checkins WHERE user_id=?', (user['id'],)).fetchone(), checkin_day())
                     return self.respond({'campaigns': campaigns, 'anniversary': anniversary, 'checkin': checkin, 'matchCounts': match_counts(), 'features': {**({'checkinExtras':extras,'today':checkin_day().isoformat()} if extras is not None else {}), 'wildUrgent': False, 'conveyorSkills': skill_catalog({}), 'chatPhrases': CHAT_PHRASES, 'playtest': bool(user['can_playtest']), 'shop': SHOP, 'skillAdmin': skill_admin(user)}, 'user': user_view(user, True), 'room': room_view(room, user['id']) if room else None, 'preferences': {'configured': user['id'] in MODEL_CONFIG, **{k: v for k, v in MODEL_CONFIG.get(user['id'], {}).items() if k != 'key'}}})
                 if not user: return self.respond({'error': '请先登录。'}, 401)
+                if path == '/api/avatar':
+                    version=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('v',[''])[0]
+                    with db() as c:
+                        row=c.execute('SELECT image FROM avatars WHERE version=?',(version,)).fetchone()
+                    if not row: return self.respond({'error':'头像不存在'},404)
+                    self.send_response(200)
+                    self.send_header('Content-Type','image/jpeg')
+                    self.send_header('X-Content-Type-Options','nosniff')
+                    self.send_header('Cache-Control','private, max-age=86400')
+                    self.send_header('Content-Length',str(len(row[0])))
+                    self.end_headers()
+                    self.wfile.write(row[0])
+                    return
                 if path == '/api/leaderboard':
                     target = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('roomPlayer')
                     with db() as c:
@@ -961,7 +999,14 @@ class Handler(BaseHTTPRequestHandler):
                             users = c.execute('SELECT id, username, points, wins, games, title FROM users WHERE id=?', (target[0],)).fetchall()
                         else:
                             users = c.execute('SELECT * FROM users ORDER BY points DESC, wins DESC LIMIT 50').fetchall()
-                    return self.respond({'players': [user_view(u) for u in users]})
+                        players=[user_view(u) for u in users]
+                        for player in players:
+                            avatar=c.execute('SELECT version FROM avatars WHERE user_id=?',(player['id'],)).fetchone()
+                            if avatar: player['avatar']=avatar[0]
+                            if not target:
+                                effect=c.execute('SELECT effect FROM effects WHERE user_id=? AND equipped=1',(player['id'],)).fetchone()
+                                player['effect']=effect[0] if effect else ''
+                    return self.respond({'players':players})
                 if path == '/api/history':
                     with db() as c:
                         rows = c.execute('SELECT results.mode, results.created, rating_events.delta FROM rating_events JOIN results ON result_id=results.id WHERE user_id=? ORDER BY created DESC LIMIT 20', (user['id'],)).fetchall()
@@ -990,7 +1035,8 @@ class Handler(BaseHTTPRequestHandler):
         if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get('Host'): return self.respond({'error': '跨站请求被拒绝。'}, 403)
         try:
             size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size <= 16384: return self.respond({'error': '请求大小无效。'}, 400)
+            limit=1400000 if urllib.parse.urlsplit(self.path).path=='/api/avatar' else 16384
+            if not 0 < size <= limit: return self.respond({'error': '请求大小无效。'}, 400)
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict): raise ValueError()
             path = urllib.parse.urlsplit(self.path).path
@@ -1033,6 +1079,12 @@ class Handler(BaseHTTPRequestHandler):
         if not user: return self.respond({'error': '请先登录。'}, 401)
         uid = user['id']
         if path != '/api/play-preview' and self.headers.get('X-Poker-Audio') != '0': STATS.activity(uid)
+        if path == '/api/avatar':
+            image=avatar_bytes(b.get('image'))
+            with db() as c:
+                c.execute('''INSERT INTO avatars VALUES(?,?,?) ON CONFLICT(user_id)
+                    DO UPDATE SET version=excluded.version,image=excluded.image''',(uid,secrets.token_hex(16),image))
+            return self.respond({'ok':True})
         if path == '/api/shop':
             shop_action(uid,b)
             return self.respond({'ok':True})
@@ -1146,13 +1198,18 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(b.get('options', {}), dict): raise RuleError('房间选项格式无效。')
             options = {k: b.get('options', {}).get(k) is True for k in ('advancedHui', 'advancedDead', 'dlc', 'tribute')}
             for key in ('advancedHui', 'advancedDead'): options[key] = mode in ('standard', 'trio', 'conveyor') and b.get('options', {}).get(key, True) is True
-            for key in ('allowMatching', 'allowSpectators'): options[key] = not reserved and not b.get('single') and b.get('options', {}).get(key) is True
+            for key in ('allowMatching', 'allowSpectators'): options[key] = not reserved and not b.get('single') and b.get('options', {}).get(key, True) is True
             if mode == 'conveyor':
                 options['dlc'] = False
                 options['tribute'] = False
                 options['recycle'] = False
                 options['firstOutEndsRound'] = b.get('options', {}).get('firstOutEndsRound') is True
                 options['rmBan'] = b.get('options', {}).get('rmBan', True) is True
+            if mode == 'standard' and not reserved:
+                point = b.get('options', {}).get('matchPoint', 14)
+                if type(point) is not int or point not in (6, 9, 14):
+                    raise RuleError('请选择东风、半庄或全庄。')
+                options['matchPoint'] = point
             if reserved: options = {'advancedHui': True, 'advancedDead': False, 'dlc': False, 'tribute': False, '_alternate': True}
             room = {'code': code, 'mode': mode, 'host': uid, 'players': [{'id': uid, 'name': user['username'], 'seen': time.time(), 'connected': True, 'audioEnabled': self.headers.get('X-Poker-Audio') == '1'}], 'options': options, 'game': None, 'revision': 1}
             if b.get('single') is True: room['single'] = True

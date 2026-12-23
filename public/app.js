@@ -328,6 +328,7 @@ function campaignForm(){
  <p class="form-error" role="alert"></p><div class="phase-actions"><button type="button" class="secondary" data-action="close">取消</button><button type="submit" class="primary">发布活动</button></div></form>`;
 }
 document.addEventListener('change',e=>{
+ if(e.target.id==='avatar-upload')return uploadAvatar(e.target);
  if(e.target.matches('#bonus-form [name=day]')){
   const end=e.target.form.elements.deadline;
   end.min=e.target.value;
@@ -394,7 +395,7 @@ function dailyCheckinButton(){
 }
 function flowScreen(){
  const single=screen==='single';
- return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.0.4','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
+ return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.0.5','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
 }
 function settingsScreen(){
  const u=state.user, pref=state.preferences||{};
@@ -416,7 +417,9 @@ function settingsScreen(){
  else if(settingsTab==='skills'&&u&&state.features?.skillAdmin)content=`<h2>临时禁用技能</h2><p class="modal-desc">勾选即禁用，取消勾选即可恢复。对所有房间的新选技生效，已开局的技能保留。</p><div class="admin-skills">${state.features.conveyorSkills.map(s=>`<label class="checkbox"><input type="checkbox" data-admin-skill="${esc(s.id)}" ${s.disabled?'checked':''}>${esc(s.name)}</label>`).join('')}</div>`;
  else if(settingsTab==='audio')content=`<h2>声音</h2><div class="audio-controls">${[['effects','音效'],['music','音乐'],['voice','语音']].map(([key,label])=>`<label><span>${label}<output id="volume-${key}">${Math.round(gameAudio.volumes[key]*100)}%</output></span><input type="range" min="0" max="100" value="${Math.round(gameAudio.volumes[key]*100)}" data-volume="${key}" aria-label="${label}音量"></label>`).join('')}</div><div class="phase-actions"><button class="secondary" data-action="preview-effect">试听音效</button><button class="secondary" data-action="preview-voice">试听语音</button></div>`;
  else if(!u)content='<h2>请先登录</h2><p class="modal-desc">登录后管理账号、保存模型 API 和查看战绩。</p><button class="primary" data-action="auth">登录 / 注册 →</button>';
- else if(settingsTab==='account')content=`<h2>账号信息</h2><p class="modal-desc">${u.rank?titleBadge(u.rank)+' · ':''}${u.points} 积分 · ${u.games} 场真人对局</p><form class="form" id="account-form"><label>玩家昵称<input name="name" value="${esc(u.name)}" required minlength="2" maxlength="18" autocomplete="username"></label><label>当前密码<input name="currentPassword" type="password" required autocomplete="current-password" placeholder="保存信息时验证身份"></label><label>新密码<input name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="留空表示保留当前密码"></label><p class="form-note">修改密码后，其他设备的登录会话将退出。</p><p class="form-error"></p><button class="primary" type="submit">保存账号信息 →</button></form><div class="divider"></div><button class="text-button" data-action="logout">退出账号 ↗</button>`;
+ else if(settingsTab==='account')content=`<h2>账号信息</h2><div class="avatar-edit">${avatarHTML(u)}<div><strong>玩家 ID　${u.id}</strong>
+ <label class="secondary">上传头像<input type="file" id="avatar-upload" accept="image/jpeg,image/png,image/webp"></label>
+ <small role="status">选择后自动居中裁剪至 1024 × 1024 并压缩上传</small></div></div><p class="modal-desc">${u.rank?titleBadge(u.rank)+' · ':''}${u.points} 积分 · ${u.games} 场真人对局</p><form class="form" id="account-form"><label>玩家昵称<input name="name" value="${esc(u.name)}" required minlength="2" maxlength="18" autocomplete="username"></label><label>当前密码<input name="currentPassword" type="password" required autocomplete="current-password" placeholder="保存信息时验证身份"></label><label>新密码<input name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="留空表示保留当前密码"></label><p class="form-note">修改密码后，其他设备的登录会话将退出。</p><p class="form-error"></p><button class="primary" type="submit">保存账号信息 →</button></form><div class="divider"></div><button class="text-button" data-action="logout">退出账号 ↗</button>`;
  else if(settingsTab==='api')content=`<h2>模型 API</h2><p class="modal-desc">${pref.configured?'已配置 · 密钥已保存到本次服务的内存中':'兼容 Chat Completions 的 HTTPS API。'}</p><form class="form" id="api-settings-form"><label>API 基础地址<input name="endpoint" type="url" required value="${esc(pref.endpoint||'')}" placeholder="https://api.example.com/v1"></label><label>模型名称<input name="model" required maxlength="100" value="${esc(pref.model||'')}" placeholder="模型 ID"></label><label>API 密钥<input name="key" type="password" ${pref.configured?'':'required'} autocomplete="off" placeholder="${pref.configured?'密钥已保存；留空表示不更换':'输入你的 API Key'}"></label><p class="form-note">模型只看到自己的手牌与公开局面。无效回答或请求失败时使用规则 AI。密钥不会返回浏览器或写入数据库，服务重启后需要重新配置。模型提供商可能按请求收费。</p><p class="form-error"></p><button class="primary" type="submit">保存模型配置 →</button></form>${pref.configured?'<div class="divider"></div><button class="text-button" data-action="clear-api">清除 API 配置 ↗</button>':''}`;
  else if(settingsTab==='playtest'&&state.features?.playtest)content='<h2>自动对局</h2><div id="playtest-panel"></div>';
  else content=`<h2>积分与战绩</h2><p class="modal-desc">仅全真人对局计分。</p><div class="profile-stats"><div><strong>${u.points}</strong><small>${u.rank?titleBadge(u.rank):'未佩戴称号'}</small></div><div><strong>${u.games}</strong><small>真人对局</small></div><div><strong>${u.games?Math.round(u.wins/u.games*100):0}%</strong><small>获胜比例</small></div></div><div class="phase-actions"><button class="secondary" data-action="profile">最近战绩 →</button><button class="secondary" data-action="leaderboard">查看积分榜 →</button></div>`;
@@ -443,10 +446,12 @@ function roomHeading(r,playing=false,history=''){
   const mainBadge=playing&&r.mode!=='landlord'?`<span class="main-indicator">主牌 <b>${ranks[g.main]}</b>${promoted?' · 升变':''}</span>`:'';
   if(r.replay)return mainBadge?`<div class="replay-main">${mainBadge}</div>`:'';
   const active=playing&&g.phase!=='over';
+  const point=r.options?.matchPoint;
+  const lengthLabel=point?' · '+({6:'东风 · 6 赛点',9:'半庄 · 9 赛点',14:'全庄 · A 赛点'})[point]:'';
   const action=r.finishedWatch?'resume-finished':active&&!r.spectator?'resign':'leave';
   const short=r.spectator?'退出':active?'结束':'离开';
   const label=r.spectator?'退出观战':active?(r.single?'结束本局':'返回大厅'):'离开房间';
-  return `<div class="room-heading"><div><h1>${esc(names[r.mode])}<span class="muted"> · ${r.spectator?'观战':playing?'对局':'准备室'}</span></h1>${mainBadge}</div><div class="room-heading-actions">${history}${r.finishedWatch?'<button class="secondary" data-action="chat-menu">发言</button>':''}<button class="room-number" data-action="copy"><small>房间号</small>${r.code} <small>⧉</small></button><button class="secondary room-exit" data-short-label="${short}" data-action="${action}">${label} ↗</button>${active&&!r.spectator&&r.canLeave?'<button class="text-button" data-action="leave">离开房间 ↗</button>':''}</div></div>`;
+  return `<div class="room-heading"><div><h1>${esc(names[r.mode])}<span class="muted"> · ${r.spectator?'观战':playing?'对局':'准备室'}${lengthLabel}</span></h1>${mainBadge}</div><div class="room-heading-actions">${history}${r.finishedWatch?'<button class="secondary" data-action="chat-menu">发言</button>':''}<button class="room-number" data-action="copy"><small>房间号</small>${r.code} <small>⧉</small></button><button class="secondary room-exit" data-short-label="${short}" data-action="${action}">${label} ↗</button>${active&&!r.spectator&&r.canLeave?'<button class="text-button" data-action="leave">离开房间 ↗</button>':''}</div></div>`;
 }
 function waiting(r) {
   if(r.mode==='conveyor')return conveyorWaiting(r);
@@ -502,7 +507,8 @@ function table(r,g) {
   const canPlay=!r.spectator&&g.phase==='play'&&!g.finished.includes(me)&&!r.players[me].autoplay;
   const canReturn=!r.spectator&&!r.players[me].autoplay&&g.phase==='tribute'&&g.tribute.stage==='return'&&g.tribute.offers.some(o=>o.recipient===me&&!o.returned);
   const remainingHands=g.remainingHands?`<div class="settlement-hands">${g.remainingHands.map((hand,s)=>`<section class="settlement-hand"><h3>${esc(r.players[s].name)} <small>${g.mode!=='landlord'?seatGrade(s)+' · ':''}剩余 ${hand.length} 张</small></h3><div class="settlement-cards">${hand.length?hand.map(c=>`<span class="settlement-card ${['H','D'].includes(c.suit)||c.rank===17?'red':''}">${ranks[c.rank]}${suits[c.suit]}</span>`).join(''):'<span class="muted">已出完</span>'}</div></section>`).join('')}</div>`:'';
-  const result=g.phase==='over'?r.spectator?`<div class="result-banner"><h2>本局结束</h2><p>${g.winner.map(s=>esc(r.players[s].name)).join('、')} 获胜</p>${remainingHands}</div>`:`<div class="result-banner"><h2>${g.winner.includes(me)?'胜利':'失败'}</h2><p>${g.winner.map(s=>esc(r.players[s].name)).join('、')} 获胜<br>${r.rated?'真人对局 · '+(g.ratingChange==null?(g.winner.includes(me)?'+':'−')+(g.mode==='landlord'?24:20):(g.ratingChange>0?'+':'')+g.ratingChange)+' 积分':'练习对局 · 不结算积分'}${g.mode!=='landlord'?(g.roundComplete?'<br>本轮结束，下轮主牌 3':'' )+'<br>出完顺序：'+(g.finished.filter(s=>g.counts[s]===0).map(s=>esc(r.players[s].name)).join(' → ')||'尚无人出完'):''}</p>${remainingHands}${r.host!==state.user.id?'<p class="table-sub">等待房主开始下一局。</p>':''}</div>`:'';
+  const notice=g.matchPointNotice?`<strong class="point-notice" role="status">${esc(g.matchPointNotice)}</strong>`:'';
+  const result=g.phase==='over'?r.spectator?`<div class="result-banner"><h2>本局结束</h2>${notice}<p>${g.winner.map(s=>esc(r.players[s].name)).join('、')} 获胜</p>${remainingHands}</div>`:`<div class="result-banner"><h2>${g.winner.includes(me)?'胜利':'失败'}</h2>${notice}<p>${g.winner.map(s=>esc(r.players[s].name)).join('、')} 获胜<br>${r.rated?'真人对局 · '+(g.ratingChange==null?(g.winner.includes(me)?'+':'−')+(g.mode==='landlord'?24:20):(g.ratingChange>0?'+':'')+g.ratingChange)+' 积分':'练习对局 · 不结算积分'}${g.mode!=='landlord'?(g.roundComplete?'<br>本轮结束，下轮主牌 3':'' )+'<br>出完顺序：'+(g.finished.filter(s=>g.counts[s]===0).map(s=>esc(r.players[s].name)).join(' → ')||'尚无人出完'):''}</p>${remainingHands}${r.host!==state.user.id?'<p class="table-sub">等待房主开始下一局。</p>':''}</div>`:'';
   const options=!['landlord','basic'].includes(g.mode)&&g.hand.some(c=>c.rank===14&&c.suit==='S')?'<button class="text-button" data-action="declare-wild" hidden>指定赖子</button>':'';
   const controls=canReturn
     ? `<div class="hand-controls"><button class="text-button" data-action="deselect">清空<span class="keyboard-shortcut"> · Esc</span></button><button class="primary" data-action="tribute-return" ${selected.size!==1?'disabled':''}>还牌<span class="keyboard-shortcut"> · Enter</span></button></div>`
@@ -653,11 +659,77 @@ function showCreate(mode='landlord') {
   createMode=mode;
   const single=screen==='single',capacity=mode==='landlord'||mode==='trio'?3:4,pref=state.preferences||{};
   const advanced=['standard','trio','conveyor'].includes(mode);
+  const lengthField=mode==='standard'?`<label>对局长度<select name="matchPoint"><option value="6">东风 · 6 赛点</option><option value="9">半庄 · 9 赛点</option><option value="14" selected>全庄 · A 赛点</option></select></label><p class="form-note">升级最多到赛点。已到赛点的队伍再次获胜，双方重回等级 3。</p>`:'';
   const options=`${mode==='conveyor'?conveyorCreateOptions():''}${advanced?'<label class="checkbox"><input type="checkbox" name="disableAdvancedHui">不启用回进阶版</label><label class="checkbox"><input type="checkbox" name="disableAdvancedDead">不启用死压进阶版</label>':''}${['basic','standard'].includes(mode)?'<label class="checkbox"><input type="checkbox" name="tribute">启用进贡</label>':''}${mode==='standard'?'<label class="checkbox"><input type="checkbox" name="dlc">Fieldlark 三周年 DLC（额外 40 张）</label>':''}`;
-  showModal('create',`<h2 class="modal-title">${esc(names[mode])}</h2><form class="form" id="create-form"><fieldset class="ai-invitation"><legend>${single?'AI 对手':'邀请 AI'}</legend>${single?`<p class="form-note">${capacity-1} 位 AI</p>`:`<label>邀请人数<select name="botCount">${Array.from({length:capacity},(_,n)=>`<option value="${n}">${n===0?'不邀请':n+' 位 AI'}</option>`).join('')}</select></label>`}<label data-ai-type ${single?'':'hidden'}>AI 类型<select name="aiType"><option value="rules">规则 AI</option><option value="model" ${pref.configured?'':'disabled'}>模型 AI ${pref.configured?'· '+esc(pref.model):'· 需配置 API'}</option></select></label></fieldset>${!single?'<fieldset class="room-access"><legend>房间权限</legend><label>加入方式<select name="joinPolicy"><option value="code">仅房间号加入</option><option value="match">允许匹配加入</option></select></label><label class="checkbox"><input type="checkbox" name="allowSpectators">允许观战（可查看手牌）</label></fieldset>':''}${options?`<details class="room-options"><summary>规则选项${advanced?' · 默认开启进阶规则':''}</summary><div>${options}</div></details>`:''}<div class="create-submit"><p class="form-note">${single?'单人模式不计积分。':'全真人对局计分，含 AI 对局不计分。'}</p><p class="form-error" role="alert"></p><button class="primary full" type="submit">${single?'开始单人游戏':'创建房间'} →</button></div></form>`);
+  showModal('create',`<h2 class="modal-title">${esc(names[mode])}</h2><form class="form" id="create-form">${lengthField}<fieldset class="ai-invitation"><legend>${single?'AI 对手':'邀请 AI'}</legend>${single?`<p class="form-note">${capacity-1} 位 AI</p>`:`<label>邀请人数<select name="botCount">${Array.from({length:capacity},(_,n)=>`<option value="${n}">${n===0?'不邀请':n+' 位 AI'}</option>`).join('')}</select></label>`}<label data-ai-type ${single?'':'hidden'}>AI 类型<select name="aiType"><option value="rules">规则 AI</option><option value="model" ${pref.configured?'':'disabled'}>模型 AI ${pref.configured?'· '+esc(pref.model):'· 需配置 API'}</option></select></label></fieldset>${!single?'<fieldset class="room-access"><legend>房间权限</legend><label>加入方式<select name="joinPolicy"><option value="match" selected>允许匹配加入</option><option value="code">仅房间号加入</option></select></label><label class="checkbox"><input type="checkbox" name="disableSpectators">不允许观战</label></fieldset>':''}${options?`<details class="room-options"><summary>规则选项${advanced?' · 默认开启进阶规则':''}</summary><div>${options}</div></details>`:''}<div class="create-submit"><p class="form-note">${single?'单人模式不计积分。':'全真人对局计分，含 AI 对局不计分。'}</p><p class="form-error" role="alert"></p><button class="primary full" type="submit">${single?'开始单人游戏':'创建房间'} →</button></div></form>`);
 }
 
-async function showLeaderboard(){requireUser(async()=>{showModal('leaderboard','<h2 class="modal-title">积分榜</h2><div class="empty">加载中…</div>','THE LEADERBOARD');try{const d=await api('leaderboard');if(modalKind!=='leaderboard')return;$('#modal-content').innerHTML='<h2 class="modal-title">积分榜</h2>'+d.players.map((p,i)=>`<div class="leader-row"><span class="place">${String(i+1).padStart(2,'0')}</span><div>${esc(p.name)}${p.id===state.user.id?' · 你':''}<small>${p.rank?titleBadge(p.rank)+' / ':''}${p.wins} 胜 ${p.games} 场</small></div><span class="points">${p.points}</span></div>`).join('');}catch(e){toast(e.message);}});}
+function avatarHTML(u){
+ return u.avatar?`<img class="avatar-face" alt="" loading="lazy" src="/api/avatar?v=${encodeURIComponent(u.avatar)}">`:`<span class="avatar-face">${esc(Array.from(u.name)[0]||'?')}</span>`;
+}
+async function uploadAvatar(input){
+ const file=input.files[0];
+ if(!file)return;
+ const note=input.closest('.avatar-edit').querySelector('small');
+ input.disabled=true;
+ note.textContent='正在处理头像…';
+ let img;
+ try{
+  if(typeof createImageBitmap==='function'){
+   try{img=await createImageBitmap(file);}catch{/* Fall back to an inline image for older codecs. */}
+  }
+  if(!img){
+   const reader=new FileReader();
+   const data=await new Promise((resolve,reject)=>{
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(file);
+   });
+   img=new Image();
+   img.src=data;
+   await img.decode();
+  }
+  const width=img.naturalWidth||img.width,height=img.naturalHeight||img.height;
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=1024;
+  const ctx=canvas.getContext('2d'),side=Math.min(width,height);
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,1024,1024);
+  ctx.imageSmoothingQuality='high';
+  ctx.drawImage(img,(width-side)/2,(height-side)/2,side,side,0,0,1024,1024);
+  for(const quality of [.9,.8,.65,.45]){
+   const image=canvas.toDataURL('image/jpeg',quality).split(',')[1];
+   if(image.length>1398100)continue;
+   await api('avatar',{image});
+   await sync();
+   if(state.room&&modalKind==='settings')showSettingsModal();
+   toast('头像已更新');
+   return;
+  }
+  throw Error('图片压缩后仍过大，请换一张图片。');
+ }catch(err){note.textContent=err.name==='EncodingError'?'无法读取图片，请换一张图片。':err.message;}
+ finally{img?.close?.();input.disabled=false;input.value='';}
+}
+let rankedPlayers=[];
+function rankedProfile(p){
+ const rate=p.games?(100*p.wins/p.games).toFixed(1)+'%':'—';
+ return `<div class="rank-profile">${avatarHTML(p)}<h2>${esc(p.name)}</h2><p>ID ${p.id} · ${p.points} 积分</p></div>
+ <div class="profile-stats"><div><strong>${rate}</strong><small>胜率</small></div><div><strong>${p.games}</strong><small>真人对局</small></div><div><strong>${p.wins}</strong><small>胜场</small></div></div>
+ <p>已装备称号　${p.rank?titleBadge(p.rank):'未佩戴'}</p><p>已装备特效　${esc(p.effect||'未装备')}</p>
+ <button class="secondary full" data-action="leaderboard">返回积分榜</button>`;
+}
+async function showLeaderboard(){
+ requireUser(async()=>{
+  showModal('leaderboard','<h2 class="modal-title">积分榜</h2><div class="empty">加载中…</div>','THE LEADERBOARD');
+  try{
+   const d=await api('leaderboard');
+   if(modalKind!=='leaderboard')return;
+   rankedPlayers=d.players;
+   $('#modal-content').innerHTML='<h2 class="modal-title">积分榜</h2><p class="modal-desc">点击头像查看玩家资料</p>'+rankedPlayers.map((p,i)=>`<div class="leader-row ranked"><span class="place">${String(i+1).padStart(2,'0')}</span>
+   <button class="avatar-link" data-action="rank-profile" data-index="${i}" aria-label="查看${esc(p.name)}的资料">${avatarHTML(p)}</button>
+   <div>${esc(p.name)}${p.id===state.user.id?' · 你':''}<small>${p.rank?titleBadge(p.rank)+' / ':''}${p.wins} 胜 ${p.games} 场</small></div><span class="points">${p.points}</span></div>`).join('');
+  }catch(e){toast(e.message);}
+ });
+}
 async function showProfile(){requireUser(async()=>{const u=state.user;showModal('profile',`<h2 class="modal-title">${esc(u.name)}</h2>${u.rank?`<p class="modal-desc">${titleBadge(u.rank)}</p>`:''}<div class="profile-stats"><div><strong>${u.points}</strong><small>当前积分</small></div><div><strong>${u.games}</strong><small>真人对局</small></div><div><strong>${u.games?Math.round(u.wins/u.games*100):0}%</strong><small>获胜比例</small></div></div><div id="history"><p class="empty">正在加载战绩…</p></div><div class="divider"></div><button class="secondary full" data-action="logout">退出账号</button>`,'PLAYER ARCHIVE');try{const d=await api('history');if(modalKind!=='profile')return;$('#history').innerHTML=d.history.length?''+d.history.map(h=>`<div class="leader-row"><span>${h.delta>0?'胜':'负'}</span><div>${names[h.mode]}<small>${new Date(h.created*1000).toLocaleString('zh-CN')}</small></div><span class="points">${h.delta>0?'+':''}${h.delta}</span></div>`).join(''):'<p class="empty">暂无真人战绩。</p>';}catch(e){toast(e.message);}});}
 function showRules(){
  if(state.room?.mode==='conveyor'){conveyorRules();return;}
@@ -924,6 +996,7 @@ document.addEventListener('click',async e=>{
  case 'rules':showRules();break;
  case 'rules-classic':ruleText('classic');break;
  case 'rules-special':ruleText('special');break;
+ case 'rank-profile':showModal('rank-profile',rankedProfile(rankedPlayers[Number(b.dataset.index)]));break;
  case 'leaderboard':showLeaderboard();break;
  case 'profile':showProfile();break;
  case 'logout':await mutation('logout');closeModal();navigate('home');break;
@@ -1027,7 +1100,7 @@ document.addEventListener('submit',async e=>{
   closeModal();await sync();toast('活动已发布');
  }
  if(f.id==='auth-form'){const data=Object.fromEntries(new FormData(f));await api(authTab,data);closeModal();renderedKey='';await sync();if(!state.room)toast(authTab==='login'?'欢迎回到VGC。':'注册成功，牌桌在等你。');}
- if(f.id==='create-form'){await api('create',{mode:createMode,single:screen==='single',options:{allowMatching:f.elements.joinPolicy?.value==='match',allowSpectators:f.elements.allowSpectators?.checked||false,advancedHui:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedHui?.checked,advancedDead:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedDead?.checked,dlc:f.elements.dlc?.checked||false,tribute:f.elements.tribute?.checked||false,...(createMode==='conveyor'?conveyorFormOptions(f):{})}});const count=screen==='single'?(createMode==='landlord'||createMode==='trio'?2:3):Number(f.elements.botCount.value);for(let i=0;i<count;i++)await api('bot',{model:f.elements.aiType.value==='model'});if(screen==='single'&&createMode!=='conveyor')await api('start',{});closeModal();await sync();}
+ if(f.id==='create-form'){await api('create',{mode:createMode,single:screen==='single',options:{...(createMode==='standard'?{matchPoint:Number(f.elements.matchPoint.value)}:{}),allowMatching:f.elements.joinPolicy?.value==='match',allowSpectators:screen!=='single'&&!f.elements.disableSpectators?.checked,advancedHui:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedHui?.checked,advancedDead:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedDead?.checked,dlc:f.elements.dlc?.checked||false,tribute:f.elements.tribute?.checked||false,...(createMode==='conveyor'?conveyorFormOptions(f):{})}});const count=screen==='single'?(createMode==='landlord'||createMode==='trio'?2:3):Number(f.elements.botCount.value);for(let i=0;i<count;i++)await api('bot',{model:f.elements.aiType.value==='model'});if(screen==='single'&&createMode!=='conveyor')await api('start',{});closeModal();await sync();}
  if(f.id==='api-settings-form'){await api('model-settings',Object.fromEntries(new FormData(f)));f.reset();await sync();if(state.room)showSettingsModal();toast('模型 API 已保存。');}
  if(f.id==='account-form'){await api('account',Object.fromEntries(new FormData(f)));f.elements.currentPassword.value='';f.elements.newPassword.value='';await sync();if(state.room)showSettingsModal();toast('账号信息已更新。');}
  }catch(e){if(error)error.textContent=e.message;else toast(e.message);}finally{if(submit)submit.disabled=false;}

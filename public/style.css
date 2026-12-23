@@ -1194,3 +1194,18 @@ footer{gap:24px}
 #toast{white-space:pre-line;line-height:1.65;width:max-content;overflow-wrap:anywhere}
 #toast.show{max-height:65vh;overflow-y:auto;pointer-events:auto}
 #bonus-form :is(input,select,label){min-width:0;max-width:100%}
+
+.avatar-face{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:#204a40;color:#fff8dc;font-weight:700;object-fit:cover}
+.avatar-link{padding:0;border:none;background:none;border-radius:50%;cursor:pointer}
+.avatar-link:hover,.avatar-link:focus-visible{outline:2px solid #df902a;outline-offset:3px}
+.leader-row.ranked{grid-template-columns:24px 42px minmax(0,1fr) auto;gap:10px;overflow-wrap:anywhere}
+.avatar-edit{display:flex;align-items:center;gap:18px;margin:20px 0}
+.avatar-edit .avatar-face,.rank-profile .avatar-face{width:86px;height:86px;flex:none;font-size:32px}
+.avatar-edit .secondary{display:block;position:relative;width:fit-content;margin:9px 0;overflow:hidden}
+.avatar-edit .secondary:focus-within{outline:2px solid currentColor}
+#avatar-upload{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.avatar-edit small{color:var(--muted)}
+.rank-profile{text-align:center;overflow-wrap:anywhere}
+.rank-profile .avatar-face{margin:0 auto 14px}
+
+.point-notice{display:inline-block;background:#ffe1a5;color:#613500;border-radius:5px;padding:6px 12px;margin:6px 0;overflow-wrap:anywhere}
