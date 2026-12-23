@@ -61,6 +61,8 @@ test('tribute is an unchecked option only for supported modes in either flow',()
     let html='';const context={screen,mode,state:{preferences:{}},names:{},esc:x=>x,showModal:(kind,content)=>{html=content;}};
     vm.createContext(context);
     vm.runInContext(source.slice(source.indexOf('function showCreate('),source.indexOf('\nasync function showLeaderboard('))+'\nshowCreate(mode);',context);
+    assert.equal(html.includes('name="matchPoint"'),mode==='standard');
+    if(mode==='standard')assert.match(html,/东风 · 6 赛点.*半庄 · 9 赛点.*selected>全庄 · A 赛点/);
     assert.equal(html.includes('name="tribute"'),['basic','standard'].includes(mode));
     assert.ok(!/<input[^>]*name="tribute"[^>]*\bchecked\b/.test(html));
   }
@@ -129,14 +131,15 @@ test('multiplayer modes show matching counts and room-code spectating',()=>{
  assert.ok(!flow('single').includes('data-action="match"'));
  assert.ok(!flow('single').includes('data-action="watch"'));
 });
-test('multiplayer creation exposes opt-in matching and spectator settings',()=>{
+test('multiplayer creation defaults to matching and spectating',()=>{
  for(const screen of ['single','create']){
   let html='';const context={screen,state:{preferences:{}},names:{},esc:String,showModal:(kind,content)=>{html=content;}};
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf('function showCreate('),source.indexOf('async function showLeaderboard('))+'\nshowCreate("standard");',context);
   assert.equal(html.includes('name="joinPolicy"'),screen==='create');
-  assert.equal(html.includes('name="allowSpectators"'),screen==='create');
-  assert.ok(!/<input[^>]*name="allowSpectators"[^>]*checked/.test(html));
+  if(screen==='create')assert.match(html,/value="match" selected>允许匹配加入.*value="code">仅房间号加入.*不允许观战/);
+  assert.equal(html.includes('name="disableSpectators"'),screen==='create');
+  assert.ok(!/<input[^>]*name="disableSpectators"[^>]*checked/.test(html));
  }
 });
 test('spectator table opens all-hand panel without action controls',()=>{

@@ -1091,7 +1091,31 @@ class Rules(unittest.TestCase):
         g=table();g.finished=[0,3];g.hands[0]=[];g.hands[3]=[];g.hands[1]=cards([8],prefix='d');g.turn=1
         g.action(1,'play',['d0']);self.assertEqual(g.winner,[0,2]);self.assertEqual(g.scores,[0,0]);self.assertEqual(g.next_main,3)
 
-    def test_ace_requires_an_actual_promotion(self):
+    def test_standard_match_points(self):
+        for point in (6,9,14):
+            g=table('standard')
+            g.options['matchPoint']=point
+            g.scores=[0,point-4]
+            for seat in (1,3):
+                g.hands[seat]=[]
+                g.finish(seat)
+            self.assertFalse(g.round_complete)
+            self.assertIn('1、3进入赛点',g.match_point_notice)
+            self.assertIn(g.match_point_notice,g.log)
+            self.assertEqual(g.next_main,point)
+            self.assertEqual(g.scores,[0,point-3])
+            next_game=table('standard')
+            next_game.options['matchPoint']=point
+            next_game.scores=g.scores[:]
+            for seat in (1,0,2):
+                next_game.hands[seat]=[]
+                next_game.finish(seat)
+            self.assertTrue(next_game.round_complete)
+            self.assertIsNone(next_game.match_point_notice)
+            self.assertEqual(next_game.scores,[0,0])
+            self.assertEqual(next_game.next_main,3)
+
+    def test_ace_match_point_win_and_other_mode_promotion(self):
         for mode in ('standard', 'basic', 'trio'):
             for scores, order, complete in [
                 ([10, 4, 0], [0, 1], False), ([11, 4, 0], [0, 1], True),
@@ -1114,7 +1138,7 @@ class Rules(unittest.TestCase):
                 for seat in [0, 1, 3]:
                     g.hands[seat] = []
                     g.finish(seat)
-                self.assertFalse(g.round_complete)
+                self.assertEqual(g.round_complete,mode=='standard')
 
     def test_trio_grades_advance_as_players_finish(self):
         game = table('trio')

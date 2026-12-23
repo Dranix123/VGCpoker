@@ -259,6 +259,7 @@ class Game:
         self.pattern = (6, 8) if mode == 'standard' and self.options.get('_alternate') else (4, 14)
         self.main = (previous or {}).get('main', 3)
         self.next_main = self.main
+        self.match_point_notice = None
         self.scores = (previous or {}).get('scores', [0, 0, 0] if mode == 'trio' else [0, 0])[:]
         self.first = (previous or {}).get('first')
         self.hands = [[] for _ in players]
@@ -748,8 +749,15 @@ class Game:
                     partner = (order[0] + 2) % len(self.players)
                     caught = len(self.players) - order.index(partner) - 1
                     self.captured = order[order.index(partner) + 1:]
-                    self.round_complete = self.scores[winning_team] == 11 and caught > 0
-                    self.scores[winning_team] = min(11, self.scores[winning_team] + caught)
+                    standard = self.mode == 'standard' and not self.options.get('_alternate')
+                    cap = self.options.get('matchPoint', 14) - 3 if standard else 11
+                    # Reaching the cap and winning from it are separate deals.
+                    self.round_complete = self.scores[winning_team] == cap and (standard or caught > 0)
+                    if standard and self.scores[winning_team] < cap <= self.scores[winning_team] + caught:
+                        names = '、'.join(self.players[s]['name'] for s in (order[0],partner))
+                        self.match_point_notice = names + '进入赛点（等级' + ('A' if cap==11 else str(cap+3)) + '）'
+                        self.announce(self.match_point_notice)
+                    self.scores[winning_team] = min(cap, self.scores[winning_team] + caught)
                     self.winner = [s for s in range(len(self.players)) if s % 2 == winning_team]
                     score = self.scores[winning_team]
                     self.next_main = 3 if self.round_complete else RANKS[score]
@@ -1234,4 +1242,4 @@ class Game:
                 'seatPlays': self.seat_plays, 'playNumber': self.play_number, 'response': response,
                 'winner': self.winner, 'log': self.log, 'reveals': self.reveals, 'ready': list(self.rps), 'promotions': self.promotions,
                 'priority': {'pending': self.priority['pending'], 'moves': self.priority_moves(seat) if seat in self.priority['pending'] else []} if self.priority else None,
-                'roundComplete': self.round_complete, 'tribute': self.tribute, 'captured': self.captured, 'options': {k:v for k,v in self.options.items() if not k.startswith('_')}, 'openingFirst': self.first, 'nextMain': self.next_main, 'urgentLast': self.urgent_last}
+                'matchPointNotice': self.match_point_notice, 'roundComplete': self.round_complete, 'tribute': self.tribute, 'captured': self.captured, 'options': {k:v for k,v in self.options.items() if not k.startswith('_')}, 'openingFirst': self.first, 'nextMain': self.next_main, 'urgentLast': self.urgent_last}
