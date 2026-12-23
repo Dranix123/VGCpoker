@@ -1403,9 +1403,11 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual([h['owner'] for h in public],[0])
         self.assertEqual(public[0]['cards'],g.view(0)['hand'])
         g.hands[0].pop()
-        self.assertEqual(len(server.room_view(room,None)['game']['publicHands'][0]['cards']),len(g.hands[0]))
+        peer_id=self.users[1]['id']
+        self.assertEqual(len(server.room_view(room,peer_id)['game']['publicHands'][0]['cards']),len(g.hands[0]))
         room['matchId']='next-match'
-        self.assertEqual(server.room_view(room,None)['game']['publicHands'],[])
+        self.assertEqual(server.room_view(room,peer_id)['game']['publicHands'],[])
+        self.assertEqual(len(server.room_view(room,None)['game']['publicHands']),4)
 
     def test_report_uses_shared_bubble_once_instead_of_log(self):
         first=self.clients[0]
