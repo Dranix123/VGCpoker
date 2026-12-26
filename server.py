@@ -232,7 +232,7 @@ def avatar_bytes(encoded):
     raise RuleError('头像须为 1024 × 1024 的 JPEG 图片。')
 
 def display_name(row):
-    return row['nickname'] or str(row['id'])
+    return row['nickname'] or row['username']
 
 def user_view(row, private=False):
     titles = ['墨线新秀']
@@ -1187,14 +1187,14 @@ class Handler(BaseHTTPRequestHandler):
             title = b.get('title', user_view(user, True)['title'])
             if title != '' and title not in user_view(user, True)['titles']: raise RuleError('尚未获得该称号。')
             name = name.strip()
-            if name != str(uid) and (not 2 <= len(name) <= 18 or any(ord(c) < 32 for c in name)): raise RuleError('昵称为2–18个字符，不含控制字符。')
+            if not 2 <= len(name) <= 18 or any(ord(c) < 32 for c in name): raise RuleError('昵称为2–18个字符，不含控制字符。')
             if password and not 8 <= len(password) <= 128: raise RuleError('新密码为8–128个字符。')
             salt, hashed = user['salt'], user['password']
             if password:
                 salt = secrets.token_hex(16)
                 hashed = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000).hex()
             with db() as c:
-                c.execute('UPDATE users SET nickname=?,salt=?,password=?,title=? WHERE id=?', (None if name == str(uid) else name, salt, hashed, title, uid))
+                c.execute('UPDATE users SET nickname=?,salt=?,password=?,title=? WHERE id=?', (name, salt, hashed, title, uid))
                 if password:
                     cookie = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
                     c.execute('DELETE FROM sessions WHERE user_id=? AND token!=?', (uid, cookie['poker_session'].value))

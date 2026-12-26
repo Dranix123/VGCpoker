@@ -1559,8 +1559,7 @@ class ServerIntegration(unittest.TestCase):
         self.assertTrue(all('accountName' not in p for p in board))
         detail=self.request(client,'leaderboard?rankPlayer='+str(data['user']['id']))[1]['players'][0]
         self.assertEqual((detail['name'],detail['accountName']),('新的名字','测试玩家3'))
-        self.assertEqual(self.request(client,'account',{'nickname':str(data['user']['id']),'currentPassword':'newpass123','newPassword':'testpass123'})[0],200)
-        self.assertEqual(self.request(client,'state')[1]['user']['name'],str(data['user']['id']))
+        self.assertEqual(self.request(client,'account',{'nickname':'测试玩家3','currentPassword':'newpass123','newPassword':'testpass123'})[0],200)
 
     def test_model_settings_apply_to_new_rooms_and_hide_key(self):
         client=self.clients[0]
