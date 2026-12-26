@@ -257,6 +257,7 @@ class ConveyorRules(unittest.TestCase):
                     self.assertEqual(len(c.hands[0]),1)
                     q=g.view(3)['conveyor']['choice']
                     self.assertEqual(q['kind'],'mutation-window')
+                    self.assertTrue(9000 < q['remainingMs'] <= 10000)
                     self.assertEqual(q['targets'],[1,2])
                     if response=='expire':
                         import server

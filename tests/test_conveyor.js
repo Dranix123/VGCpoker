@@ -44,7 +44,7 @@ test('opponents’ skills open a read-only description from the table',async()=>
  assert.match(modal,/弃置再发牌/);
  assert.match(modal,/关闭/);
  assert.doesNotMatch(modal,/cv-skill-select/);
- ctx.state.room.game=null;
+ ctx.state.room={game:null,players:[{id:1}],skillTurn:0,skillFirst:0,seat:0};
  await click({target:{closest:()=>button}});
  assert.match(modal,/cv-skill-select/);
 });
@@ -301,7 +301,7 @@ test('disabled skill remains readable and unavailable to humans and bots',()=>{
  ctx.state.room={host:1,seat:0,players:[{id:1,name:'甲'},{bot:true,name:'乙'}],skills};
  const html=vm.runInContext('conveyorWaiting(state.room)',ctx);
  assert.match(html,/已禁用/);
- assert.match(html,/option disabled value="twins"/);
+ assert.doesNotMatch(html,/data-action="cv-skill-select"/);
  handlers.click({target:{closest:()=>({dataset:{action:'cv-skill-info',skill:'twins'}})}});
  assert.match(ctx.detail,/该技能已被禁用，正在修复中/);
  assert.doesNotMatch(ctx.detail,/cv-skill-select/);

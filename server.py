@@ -259,6 +259,21 @@ def skill_catalog(options):
 def selectable(options):
     return [s['id'] for s in conveyor_skills(options) if s['id'] not in DISABLED]
 
+def reset_skill_order(room):
+    if room['mode'] != 'conveyor': return
+    for player in room['players']:
+        player.pop('skill', None)
+        player.pop('botSkill', None)
+    room['skillFirst'] = secrets.randbelow(4) if len(room['players']) == 4 else None
+
+def skill_turn(room):
+    first = room.get('skillFirst')
+    if first is None: return None
+    for offset in range(4):
+        seat = (first + offset) % 4
+        if not room['players'][seat].get('skill'): return seat
+    return None
+
 def clear_disabled(room):
     if room.get('game') and room['game'].phase != 'over': return
     for p in room['players']:
@@ -501,6 +516,7 @@ def leave_room(room, uid):
         return
     if room.get('game') and room['game'].phase != 'over': STATS.finish(room, 'interrupted', 'leave')
     room['players'] = [p for p in room['players'] if p['id'] != uid]
+    reset_skill_order(room)
     room['game'] = None; room.pop('audioEvent', None); room.pop('audioQueue', None)
     humans = [p for p in room['players'] if not p.get('bot') and not p.get('departed')]
     if not humans: del ROOMS[room['code']]
@@ -779,7 +795,7 @@ def room_view(room, uid):
     with db() as c:
         avatars=dict(c.execute('SELECT user_id,version FROM avatars WHERE user_id IN (?,?,?,?)',
                                ([p['id'] for p in room['players'] if not p.get('bot')]+[None]*4)[:4]))
-    return {'seatGrades': grades, 'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
+    return {'skillFirst': room.get('skillFirst'), 'skillTurn': skill_turn(room) if not g else None, 'seatGrades': grades, 'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
             'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [dict({k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')}, **({'avatar':avatars[p['id']]} if not p.get('bot') and p['id'] in avatars else {})) for p in room['players']],
             'skills': skill_catalog(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
             'audioEvent': {'id':room['audioEvent']['id'], 'items':[{k:v for k,v in item.items() if k != 'recipient'} for item in room['audioEvent']['items'] if 'recipient' not in item or item['recipient'] == uid]} if room.get('audioEvent') and not spectator else None, 'audioWaiting': audio_waiting(room) if not spectator else False, 'bubbles': {str(i): room['bubbles'][p['id']]['text'] for i, p in enumerate(room['players']) if room.get('bubbles', {}).get(p['id'], {}).get('expires', 0) > time.time()}, 'game': game, 'revision': room['revision']}
@@ -1281,6 +1297,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(room['players']) >= MODES[room['mode']]: raise RuleError('房间已满。')
                 room['game'] = None
                 room['players'].append(player)
+                reset_skill_order(room)
             WATCHING.pop(uid, None)
             room['revision'] += 1
         else:
@@ -1318,17 +1335,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('X-Poker-Audio') is not None: room['players'][seat]['audioEnabled'] = self.headers.get('X-Poker-Audio') == '1'
             if path == '/api/skill':
                 if room['mode'] != 'conveyor' or room.get('game') and room['game'].phase != 'over': raise RuleError('请在开局前选择技能。')
-                key = b.get('skill')
-                available_keys = selectable(room['options'])
-                target = b.get('botSeat')
+                if room.get('game') and not room.get('preparingNext'): raise RuleError('请先返回准备室。')
+                target = b.get('botSeat', seat)
+                if type(target) is not int or target != skill_turn(room): raise RuleError('请按顺序选择技能。')
+                player = room['players'][target]
                 if 'botSeat' in b:
-                    if not host or type(target) is not int or not 0 <= target < len(room['players']) or not room['players'][target].get('bot'):
-                        raise RuleError('只有房主可以为本房间的 AI 指定技能。')
-                    if key is not None and key not in available_keys: raise RuleError('该技能未开放。')
-                    room['players'][target]['botSkill'] = key
-                else:
-                    if key not in available_keys: raise RuleError('该技能未开放。')
-                    room['players'][seat]['skill'] = key
+                    if not host or not player.get('bot'): raise RuleError('只有房主可以为 AI 指定技能。')
+                key = b.get('skill')
+                choices = selectable(room['options'])
+                if target == room['skillFirst']:
+                    choices = [k for k in choices if can_open(k)]
+                if not choices: raise RuleError('没有符合首出条件的技能。')
+                if player.get('bot') and key is None: key = secrets.choice(choices)
+                if key not in choices: raise RuleError('该技能未开放或不能首出。')
+                player['skill'] = key
                 room['revision'] += 1
                 return self.respond({'ok':True, 'room':room_view(room, uid)})
             if path == '/api/autoplay':
@@ -1377,19 +1397,25 @@ class Handler(BaseHTTPRequestHandler):
                 number = next(n for n in range(1, MODES[room['mode']]) if str(n) + '号' not in [p['name'] for p in room['players'] if p.get('bot')])
                 room['players'].append({'id': 'bot-' + secrets.token_hex(4), 'name': str(number) + '号', 'bot': True, 'model': model, 'connected': True})
                 room['game'] = None
+                reset_skill_order(room)
             elif path == '/api/remove':
                 if not host: raise RuleError('只有房主可以移除AI。')
                 if room['game'] and room['game'].phase != 'over': raise RuleError('对局中不能变更玩家。')
                 target = int(b.get('seat', -1))
                 if target not in range(len(room['players'])) or not room['players'][target].get('bot'): raise RuleError('请选择AI玩家。')
                 room['players'].pop(target); room['game'] = None
+                reset_skill_order(room)
             elif path == '/api/prepare-next':
                 if not host: raise RuleError('只有房主可以准备下一局。')
                 game = room.get('game')
                 if room['mode'] != 'conveyor' or not game or game.phase != 'over' or b.get('matchId') != room.get('matchId'):
                     raise RuleError('本局结算后才能准备下一局。')
-                clear_disabled(room)
-                room['preparingNext'] = True  # Keep the settled game for the next deal's grades and opener.
+                if room.get('preparingNext'): raise RuleError('已进入准备室。')
+                for player in room['players']:
+                    if player.get('departed'):
+                        player.update(id='bot-' + secrets.token_hex(4), bot=True, model=False)
+                reset_skill_order(room)
+                room['preparingNext'] = True
                 room.pop('audioEvent', None); room.pop('audioQueue', None)
             elif path == '/api/start':
                 if not host: raise RuleError('只有房主可以开始对局。')
@@ -1409,14 +1435,8 @@ class Handler(BaseHTTPRequestHandler):
                     clear_disabled(room)
                     choices = selectable(room['options'])
                     if not choices: raise RuleError('暂无可用技能。')
-                    if any(p.get('skill') not in choices for p in room['players'] if not p.get('bot')): raise RuleError('请等待所有玩家选择技能。')
-                    for p in room['players']:
-                        if p.get('bot'):
-                            p['skill'] = p.get('botSkill') or secrets.choice(choices)
-                    if not any(can_open(p['skill']) for p in room['players']):
-                        bot = next((p for p in room['players'] if p.get('bot') and not p.get('botSkill')), None)
-                        starters = [key for key in choices if can_open(key)]
-                        if bot and starters: bot['skill'] = secrets.choice(starters)
+                    if any(p.get('skill') not in choices for p in room['players']): raise RuleError('请等待所有玩家选择技能。')
+                    previous = dict(previous or {}, first=room['skillFirst'])
                     room['game'] = ConveyorGame(room['mode'], room['players'], game_options, previous, interactive=True)
                 else:
                     room['game'] = Game(room['mode'], room['players'], game_options, previous, interactive=True)

@@ -105,7 +105,8 @@ def start_match(config, previous):
         if not any(can_open(p['skill']) for p in players):
             random_seat = config['skills'].index(None)
             players[random_seat]['skill'] = secrets.choice([s for s in pool if can_open(s)])
-        game = ConveyorGame(mode, players, options, previous, interactive=True)
+        first = secrets.choice([i for i,p in enumerate(players) if can_open(p['skill'])])
+        game = ConveyorGame(mode, players, options, dict(previous or {}, first=first), interactive=True)
         return game, game.core
     game = Game(mode, players, options, previous, interactive=True)
     game.finish_setup()

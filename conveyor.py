@@ -809,7 +809,7 @@ class ConveyorRound(Game):
                 if self.skills[other] != 'mutation': continue
                 targets = self.mutation_targets(other, seat)
                 if targets:
-                    self.offer(other, 'mutation-window', self.name(seat)+'抽牌前 · 异变（3 秒）',
+                    self.offer(other, 'mutation-window', self.name(seat)+'抽牌前 · 异变（10 秒）',
                                acting=seat, targets=targets)
             if self.pending:
                 self.pending.append(dict(kind='_end-deal', seat=seat, played=played,
@@ -991,7 +991,7 @@ class ConveyorRound(Game):
             self.pending.extend(remaining)
             self.cancel_choices(lambda item: self.phase == 'over' or item['seat'] in self.finished)
         if self.pending and self.pending[0]['kind'] == 'mutation-window':
-            self.pending[0].setdefault('expires', time.monotonic() + 3)
+            self.pending[0].setdefault('expires', time.monotonic() + 10)
         if self.pending and self.pending[0]['kind'] == 'give':
             q = self.pending[0]
             q['count'] = min(q['count'], self.draw_limit(q['recipient'], q['count']), len(self.hands[q['seat']]))

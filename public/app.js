@@ -565,7 +565,7 @@ function preparationSeats(r){
   const seats=Array.from({length:capacity},(_,i)=>{
     const p=r.players[i], side=positions[(i-(r.seat??0)+capacity)%capacity];
     const skill=r.mode==='conveyor'&&(p?.skill||p?.botSkill);
-    const detail=skill?conveyorSkill(skill)?.name:p?.bot&&r.mode==='conveyor'?'随机技能':p?.bot?(p.model?'模型 AI':'规则 AI'):p?.id===r.host?'房主':p?.connected?'已落座':'暂时离线';
+    const detail=skill?conveyorSkill(skill)?.name:r.skillTurn===i?'选技中':p?.bot&&r.mode==='conveyor'?'等待选技':p?.bot?(p.model?'模型 AI':'规则 AI'):p?.id===r.host?'房主':p?.connected?'已落座':'暂时离线';
     if(!p&&host)return `<button class="prep-seat ${side} vacant" data-action="invite-ai"><span class="avatar">＋</span><strong>邀请 AI</strong></button>`;
     return `<div class="prep-seat ${side}${p?'':' vacant'}">${p?playerAvatar(p,i):'<span class="avatar">＋</span><strong>空座位</strong>'}${p&&r.mode!=='landlord'?'<small class="prep-grade">等级 '+ranks[r.seatGrades?.[i]??3]+'</small>':''}<small>${p?esc(detail):'等待加入'}</small>${host&&p?.bot?`<button class="seat-remove" data-action="remove" data-seat="${i}" aria-label="移除${esc(p.name)}">×</button>`:''}</div>`;
   }).join('');
