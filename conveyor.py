@@ -774,7 +774,7 @@ class ConveyorRound(Game):
     def mutation_draw(self, seat):
         self.mutation_serial += 1
         card = dict(id=f'mut-{self.mutation_serial}', rank=random.randint(3, 15),
-                    suit=random.choice('SHCDTX'), deepBlue=True)
+                    suit=random.choice('SHCDX'), deepBlue=True)
         self.all_cards[card['id']] = card
         self.hands[seat].append(card)
         self.gained(seat, 1, end=True)

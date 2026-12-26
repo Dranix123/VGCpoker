@@ -1233,6 +1233,9 @@ footer{gap:24px}
 .public-hand-grid .table-face{display:inline-block;width:26px;height:26px;vertical-align:middle;margin-right:6px}
 #view .seat-play-card:is([data-suit="T"],[data-suit="X"])> :is(b,small){color:var(--suit-purple)!important}
 
-/* 异变牌保留花色，以深蓝色显示判定颜色。 */
-#view .deep-blue.deep-blue,#view .deep-blue.deep-blue[data-suit],#view .hand .card.deep-blue[data-suit] :is(.card-rank,.card-suit,.card-center,.card-bottom),
-#view .seat-play-card.deep-blue[data-suit]> :is(b,small),.choice-card.deep-blue.deep-blue{color:#123b83!important}
+/* 异变牌的点数、花色和变牌标记统一使用深蓝色。 */
+#view .deep-blue.deep-blue,
+#view .hand .card.deep-blue[data-suit] *,
+#view .hand .card.deep-blue[data-suit]::before,
+#view .seat-play-card.deep-blue[data-suit] :is(b,small,em,.played-change),
+.choice-card.deep-blue.deep-blue{color:#123b83!important}
