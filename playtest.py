@@ -29,6 +29,7 @@ OUTPUT = Path(__file__).resolve().parent / 'output' / 'playtests'
 DEEPSEEK_MODELS = ('deepseek-flash', 'deepseek-v4-pro')
 BOOLEAN_OPTIONS = {
     'landlord': (),
+    'guandan': (),
     'basic': ('tribute',),
     'standard': ('advancedHui', 'advancedDead', 'tribute', 'dlc'),
     'trio': ('advancedHui', 'advancedDead'),
@@ -259,6 +260,7 @@ def play_batch(run, directory, config, model, save, cancelled=None):
                 if complete and not game.round_complete and game.mode != 'landlord':
                     first = next((s for s in game.finished if s not in game.urgent_last), None)
                     previous = dict(first=first, main=game.next_main, scores=game.scores, captured=game.captured)
+                    if game.mode=='guandan': previous['attempts']=game.attempts
             if cancelled and cancelled.is_set() and (len(summary['matches']) < config['games'] or summary['matches'][-1]['status'] == 'cancelled'):
                 summary['status'] = 'cancelled'
             else:

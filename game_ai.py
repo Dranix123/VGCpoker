@@ -19,6 +19,7 @@ MOVE_FIELDS = {
     'direction', 'double', 'ranks', 'suits', 'suit',
 }
 GOALS = {
+    'guandan': '经典掼蛋。对座组队，红桃级牌可配非王牌，尽量争取头游并帮助对家。',
     'landlord': '斗地主。地主先出完则地主胜，任一农民先出完则农民共同获胜。根据你的身份争胜。',
     'basic': '4A4。与对家组队，帮助本队最先有人出完，再争取让对家尽早出完以多升级。',
     'standard': '4A4A4。与对家组队，帮助本队最先有人出完，再争取让对家尽早出完以多升级。',
@@ -33,6 +34,7 @@ base 是本身份已知局面。依次应用 updates，一般字段替换，hand
 moves 从0编号，首项是规则AI建议，每行含动作/牌型（@为比较值）、实体牌ID，以及可选参数或剩牌提示。先找立即走完或两手走完的路线。候选标注拆牌时，比较留牌的价值和这一步能否抢牌权、阻止对手走完或让自己收尾。领出先走难卸的普通牌，保留炸弹及4A4抢回牌权；开局只有能立即收尾、阻止对手走完或有具体技能收益才主动交最高牌。队友能走时让牌。threats 中是只剩一两张且可能走完的对手，避免送相同张数的低牌。传送带考虑行动后补牌。
 只返回 JSON {"index":0}。也可用 {"move":{...},"index":0} 自定动作，index 为备选。ids 用字符串ID，target 用身份编号。skill 发动技能，choice 处理窗口，排序从顶到底。回收、买牌可用空ids放弃。auto 可指定 wildcard={牌ID:{rank,suit}} 或 double={id,ranks,suits}，限一张原牌，指定两或三张。需要跨行动保留策略时可附加 plan（一句短话）。"""
 TACTICS = {
+    'guandan': '对家先走可接风。保留红桃级牌组炸弹或同花顺，避免压制队友的优势牌。',
     'landlord': '叫分看成型组合、炸弹、大王和接长牌的能力；农民共用胜负，队友领先时优先给队友留牌权。',
     'basic': '对家先走也算本队抢到先机。三张顺子、两组连对可以领出；三张同点可炸，单牌可能被叉。',
     'standard': '以对家为队友，协调先手和接力。注意点、压、勾、叉的响应优先级，普通炸弹不能接这些特殊出法。',
@@ -144,7 +146,9 @@ def choice_moves(core, actor, choice):
     hand = sorted(core.hands[actor], key=lambda c: core.card_value(actor, c))
     cards = choice.get('cards', hand)
     size = len(cards)
-    if kind == 'stars':
+    if kind in ('mutation-window', 'mutation-draw'):
+        for value in (0, 1): yield dict(action='choice', value=value)
+    elif kind == 'stars':
         ids = [card['id'] for card in cards]
         yield dict(action='choice', ids=ids)
         yield dict(action='choice', ids=list(reversed(ids)))
@@ -197,7 +201,7 @@ def choice_moves(core, actor, choice):
 
 def skill_moves(core, actor, ordinary):
     key = core.active_skill(actor)
-    if core.resources[actor]['ban'] or actor in core.finished:
+    if core.play_skill_blocked(actor) or actor in core.finished or 'actingFor' in core.resources[actor]:
         return
     hand = sorted(core.hands[actor], key=lambda card: core.card_value(actor, card))
     targets = [seat for seat in core.active() if seat != actor]
@@ -225,6 +229,7 @@ def skill_moves(core, actor, ordinary):
         for ids in card_selections(core.zones[actor], 1, len(core.zones[actor])):
             yield dict(action='skill', effect='retrieve', ids=ids)
     elif key in ('scavenge','redirect'):
+        if key=='redirect' and (not core.last or core.last_seat==actor or core.last.get('direct')): return
         for target in targets:
             if core.hands[target]: yield dict(action='skill',target=target,value=1)
     elif key in ('coerce','show','encourage'):
@@ -291,7 +296,7 @@ def bot_turn_order(game):
 
 def reaction_move(core, seat):
     if (seat not in core.active() or core.owners[seat] == core.owners[core.turn]
-            or core.pending or core.priority or core.resources[seat]['ban']
+            or core.pending or core.priority
             or core.ai_reactions.get(seat) == core.reaction_key()):
         return None
     if core.ai_model_reactions or core.players[seat].get('model'):
@@ -325,7 +330,7 @@ def alternatives(game, core, actor, fallback):
             moves.extend(dict(action='tribute-pick', target=o['donor'])
                          for o in core.tribute['offers'] if o['recipient'] is None)
         else:
-            moves.extend(dict(action='tribute-return', ids=[c['id']]) for c in core.visible_hand(actor))
+            moves.extend(dict(action='tribute-return', ids=[c['id']]) for c in (core.returns(actor) if game.mode=='guandan' else core.visible_hand(actor)))
     elif phase == 'setup':
         moves.append(dict(action='confirm'))
         if core.can_reveal(actor) and actor not in core.reveals:
@@ -339,7 +344,9 @@ def alternatives(game, core, actor, fallback):
         moves.extend(dict(action='rps', value=v) for v in ('rock', 'paper', 'scissors'))
     elif phase == 'play':
         if game.mode == 'conveyor' and core.resources[actor]['ban']:
-            return moves
+            if actor == core.turn: moves.append(dict(action='pass'))
+            moves.extend(skill_moves(core, actor, []))
+            return moves[:MAX_MOVES]
         if game.mode == 'conveyor' and core.must_scavenge(actor):
             return moves
         priority = core.priority
@@ -450,7 +457,7 @@ def explain_moves(core, actor, hand, moves):
 def model_context(game, core, actor, moves):
     owners = getattr(core, 'owners', list(range(len(core.players))))
     teammates = []
-    if game.mode in ('basic', 'standard'):
+    if game.mode in ('basic', 'standard', 'guandan'):
         teammates = [(actor + 2) % len(owners)]
     elif game.mode == 'landlord' and core.landlord is not None and actor != core.landlord:
         teammates = [s for s in range(len(owners)) if s not in (core.landlord, actor)]
@@ -639,7 +646,7 @@ def decision_packet(game, core, actor, moves, memory, shown, reuse_history=False
         skill = ctx.pop('skill')
         table['skill'] = [skill['name'], skill['text']]
     table['seats'] = [p['name'] for p in core.players]
-    if game.mode != 'landlord':
+    if game.mode not in ('landlord','guandan'):
         table['pattern'] = core.pattern
     ctx.pop('moveTypes')
     if core.phase == 'play':

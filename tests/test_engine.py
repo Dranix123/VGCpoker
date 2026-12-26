@@ -468,6 +468,35 @@ class Rules(unittest.TestCase):
             chosen=cards([6]*5+[8,8,8,9],prefix='a')+cards([14],'S','w')
             self.assertTrue(any(c['kind']=='六带四' for c in interpretations(chosen,mode,3)))
 
+    def test_airplane_surplus_wings(self):
+        sample=[8]*5+[9]*4+[10]*4+[5,5,13,13,11]
+        for mode in ('standard','trio'):
+            g=table(mode);g.turn=0
+            for ranks,kind,size in ((sample,'四张飞机带六单',4),
+                                    ([8]*6+[9]*4+[5,5],'四张飞机带二对',4),
+                                    ([8]*5+[9]*3+[5,5],'飞机带对',3),
+                                    ([8]*4+[9]*3+[5],'飞机带单',3),
+                                    ([8]*5+[9]*5,'五张飞机',5)):
+                with self.subTest(mode=mode,kind=kind):
+                    g.hands[0]=cards(ranks)
+                    combo=g.validate_play(0,g.hands[0])[0]
+                    self.assertEqual(combo['kind'],kind)
+                    self.assertTrue(all(len(group)==size for group in g.body_groups(combo)))
+                    self.assertEqual(len(set(g.bot_action(0)['ids'])),len(ranks))
+            old=[7]*4+[8]*4+[9]*4+[3,4,5,6,11,12]
+            g.last={**classify(old,mode),'special':'play','cards':cards(old)}
+            g.last_seat=1
+            self.assertEqual(g.validate_play(0,cards(sample))[0]['value'],10)
+            g.options['advancedHui']=True
+            extra=cards(sample)
+            extra[4]['suit']='D'
+            self.assertEqual(g.validate_play(0,extra,'hui')[0]['baseKind'],'四张飞机带六单')
+            carried=[5]*6+[9]*4
+            g.last={**classify(carried,mode),'special':'play','cards':cards(carried)}
+            self.assertEqual(g.validate_play(0,cards([6]*6+[7]*4))[0]['kind'],'六带两对')
+        self.assertIsNone(classify([8]*4+[9]*3+[5],'landlord'))
+        self.assertIsNone(classify(sample,'basic'))
+
     def test_airplane_precedes_repeated_pairs(self):
         for mode in ('standard','trio'):
             g=table(mode)
@@ -482,13 +511,13 @@ class Rules(unittest.TestCase):
         for mode in ('standard','trio'):
             for ranks, label in (([6]*6+[17]*4+[7]*4,'六带四对'),([6]*4+[14]*2,'四带一对'),
                                  ([6]*6+[7]*2+[8]*2,'六带两对'),([6]*4+[7]*4,'四张飞机'),([6]*4+[8]*4,'四带两对'),
-                                 ([6]*6+[7]*4,'六带两对'),([6]*6+[16,17]+[7]*4,'六带三对')):
+                                 ([6]*6+[7]*4,'四张飞机带二单'),([6]*6+[16,17]+[7]*4,'四张飞机带二对')):
                 g=table(mode)
                 g.hands[0]=cards(ranks)
                 self.assertEqual(g.validate_play(0,g.hands[0])[0]['kind'],label)
                 self.assertTrue(any(m['n']==len(ranks) and m['label']==label for m in g.candidates(0)))
             self.assertEqual(classify([6]*3+[7]*3+[9]*4,mode)['kind'],'飞机带对')
-            self.assertIsNone(classify([6]*4+[7]*3+[8],mode))
+            self.assertEqual(classify([6]*4+[7]*3+[8],mode)['kind'],'飞机带单')
 
     def test_pairs_can_follow_carried_singles_when_counted_as_single_cards(self):
         for mode in ('standard','trio'):
@@ -548,6 +577,7 @@ class Rules(unittest.TestCase):
     def test_clockwise_turns_and_bidding(self):
         for mode in MODES.keys() - {'conveyor'}:
             g=table(mode)
+            g.turn=0
             g.action(0,'play',['00']);self.assertEqual(g.turn,1)
             with self.assertRaises(RuleError):g.action(2,'pass')
             for seat in range(1,len(g.players)):
@@ -568,7 +598,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(game.priority['pending'], [3, 0, 1])
 
     def test_decks(self):
-        self.assertEqual([len(deck(m)) for m in MODES], [54, 110, 86, 54, 110])
+        self.assertEqual([len(deck(m)) for m in MODES], [54, 110, 86, 54, 110, 108])
         d = deck('trio')
         self.assertFalse(any(c['suit'] == 'S' and c['rank'] <= 13 for c in d))
         self.assertEqual(Counter(c['rank'] for c in d)[17], 3)
@@ -1261,6 +1291,33 @@ class Rules(unittest.TestCase):
                         self.assertLessEqual(len(live_ids),initial)
                     self.assertEqual(g.phase,'over')
                     self.assertTrue(g.winner)
+
+    def test_bot_only_bombs(self):
+        for mode in ('standard','trio','basic','landlord','guandan'):
+            with self.subTest(mode=mode):
+                g=table(mode);g.turn=0;g.landlord=0
+                n=3 if mode=='basic' else 4
+                g.hands[0]=cards([6]*n+[10]*n,prefix='a')
+                # 四带两对 can empty both groups in 414.
+                count=2*n if mode in ('standard','trio') else n
+                self.assertEqual(set(g.bot_action(0)['ids']),{f'a{i}' for i in range(count)})
+                g.hands[0]=cards([8]*n+[9],prefix='b')
+                g.hands[1]=cards([6]*n+[10]*n,prefix='c')
+                g.action(0,'play',[f'b{i}' for i in range(n)])
+                self.assertEqual(set(g.bot_action(1)['ids']),{f'c{i}' for i in range(n,2*n)})
+
+    def test_bot_only_bombs_responds_to_single_and_respects_partner(self):
+        g=table('standard');g.turn=0
+        g.hands[0]=cards([5,7,8,9],prefix='lead')
+        g.hands[1]=cards([6]*4+[10]*4+[15]*4,prefix='b')
+        g.action(0,'play',['lead0'])
+        self.assertEqual(set(g.bot_action(1)['ids']),{f'b{i}' for i in range(4)})
+        g=table('guandan');g.turn=0
+        g.hands[0]=cards([5,7,8,9],prefix='lead')
+        g.action(0,'play',['lead0'])
+        g.action(1,'pass')
+        g.hands[2]=cards([6]*4+[10]*4)
+        self.assertEqual(g.bot_action(2),{'action':'pass'})
 
     def test_bot_preserves_groups_and_uses_sufficient_responses(self):
         g=table('landlord');g.landlord=0
