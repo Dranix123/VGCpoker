@@ -173,12 +173,12 @@ class ConveyorRules(unittest.TestCase):
         c=self.table(g,[[4,8],[6,9],[7,11],[10,12]])
         c.main=8
         pile=c.pile[:]
-        with patch('conveyor.random.randint',return_value=8),patch('conveyor.random.choice',return_value='X') as suit:
+        with patch('conveyor.random.randint',return_value=8),patch('conveyor.random.choice',return_value='H') as suit:
             c.end_deal(0)
-            suit.assert_called_once_with('SHCDX')
+            suit.assert_called_once_with('SHCD')
         blue=c.hands[0][-1]
         self.assertEqual(c.pile,pile)
-        self.assertEqual(tuple(c.judge(0,blue)),(16,'X','深蓝色'))
+        self.assertEqual(tuple(c.judge(0,blue)),(16,'H','深蓝色'))
         c.take(0,[blue])
         self.assertNotIn(blue,c.discard)
         self.assertIn(blue,c.destroyed)
