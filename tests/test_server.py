@@ -398,7 +398,7 @@ class ServerIntegration(unittest.TestCase):
         from playtest_web import set_access
 
         alice, bob, ungranted = self.clients[:3]
-        names = [user['name'] for user in self.users[:2]]
+        names = [self.request(client, 'state')[1]['user']['accountName'] for client in (alice, bob)]
         for path in ('playtest', 'playtest/runs/0123456789abcdef/log'):
             self.assertEqual(self.request(ungranted,path)[0],403)
         self.assertEqual(self.request(ungranted,'playtest/runs',{'driver':'rules'})[0],403)
