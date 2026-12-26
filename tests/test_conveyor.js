@@ -11,7 +11,9 @@ function table(spectator=false,autoplay=false,extra={},conveyorExtra={}){
  const actors=Array.from({length:5},(_,i)=>({id:i,owner:i<2?0:i-1,name:'分身'+i,count:2,resources:{},skill:i<2?'twins':'balance'}));
  const c={actor:0,turnActor:1,skill:'twins',actors,pile:50,discard:4,resources:{money:0,blood:0},zone:[],boundHands:[],choice:null};
  const r={seat:spectator?null:0,players,spectator},g={conveyor:c,phase:'play',finished:[],turn:0,hand:[{id:'own',rank:4,suit:'S'}],scores:[0,0,0,0],log:[],main:3};
- Object.assign(c,conveyorExtra);Object.assign(g,extra);const ctx=context({r,g});return vm.runInContext('conveyorTable(r,g)',ctx);
+ Object.assign(c,conveyorExtra);Object.assign(g,extra);const ctx=context({r,g});
+ if(c.skill==='stash')vm.runInContext('stashView=true',ctx);
+ return vm.runInContext('conveyorTable(r,g)',ctx);
 }
 test('conveyor creation offers RM only, without manual bans or DLC',()=>{
  const html=vm.runInContext('conveyorCreateOptions()',context());
@@ -69,7 +71,7 @@ test('top-deck ordering preserves the order selected by the user',()=>{
  const ctx=context({q:{kind:'stars',seat:0,title:'观星',cards:[{id:'a',rank:3,suit:'S'},{id:'b',rank:4,suit:'H'}]},c:{skill:'stars',actor:0,actors:[]}});
  vm.runInContext('conveyorChoice(q,c);conveyorChosen=["b","a"];',ctx);
  const html=vm.runInContext('conveyorChoice(q,c)',ctx);
- assert.ok(html.includes('4♥ → 3♠'));
+ assert.ok(html.replace(/<[^>]+>/g,'').includes('4♥ → 3♠'));
 });
 
 test('choice cards select without submitting the form',()=>{
@@ -112,7 +114,7 @@ test('seven marks offers independent ranks and suits',()=>{
  ctx.state.features.conveyorSkills.push({id:'seven',name:'七音',text:'储存七枚印记'});
  ctx.state.room={game:{hand:[],conveyor:{skill:'seven',resources:{marks:7}}}};
  vm.runInContext('conveyorUseSkill()',ctx);
- assert.equal((html.match(/name="markRank\d"/g)||[]).length,7*16);
+ assert.equal((html.match(/name="markRank\d"/g)||[]).length,7*15);
  assert.equal((html.match(/name="markSuit\d"/g)||[]).length,7*6);
  assert.doesNotMatch(html,/<select/);
 });
@@ -236,7 +238,7 @@ test('ending single-player practice does not invent a winner or grade reward',()
 test('a changed suit uses its own color',()=>{
  const ctx=context();
  const html=vm.runInContext("seatPlayCards({kind:'单张',cards:[{rank:14,suit:'H'}],ranks:[4],suits:['C']},{})",ctx);
- assert.match(html,/♥<span style="color:var\(--ink\)">→4♣/);
+ assert.match(html,/♥<span class="played-change black">→4♣/);
 });
 test('single source split into three and restore natural ranks',async()=>{
  let submit;
@@ -317,4 +319,35 @@ test('聚宝可在购买上限内多选',()=>{
  const ctx=context({q:{kind:'buy',cards:[{}, {}, {}],maximum:2}});
  assert.ok(vm.runInContext('conveyorChosen=[1,2];conveyorChoiceProgress(q,0).valid',ctx));
  assert.ok(!vm.runInContext('conveyorChosen.push(3);conveyorChoiceProgress(q,0).valid',ctx));
+});
+
+test('藏拙展示区可选牌取回，绑定手牌区分红色与紫色',()=>{
+ const html=table(false,false,{}, {skill:'stash',zone:[{rank:5,suit:'H',id:'saved'}],
+ boundHands:[{name:'队友',cards:[{rank:3,suit:'D'},{rank:4,suit:'T'}]}]});
+ assert.match(html,/展示区 B · 1/);
+ assert.match(html,/data-card="saved"/);
+ assert.match(html,/加入手牌/);
+ assert.doesNotMatch(html,/data-action="play"/);
+ assert.match(html,/class="red">3♦/);
+ assert.match(html,/class="violet-suit">4/);
+});
+
+test('mutation exposes targets, skip and empty-pile options',()=>{
+ const ctx=context();
+ const skill=ctx.skillDescription({id:'mutation',text:'异变'});
+ assert.match(skill,/裂隙序章.*Season 1 Split 2/);
+ assert.match(skill,/12选12/);
+ const c={actors:[{id:1,name:'甲'}]};
+ const prompt=ctx.conveyorChoice({kind:'mutation-window',targets:[1],title:'异变'},c);
+ assert.match(prompt,/禁手一回合：甲/);
+ assert.match(prompt,/跳过/);
+ assert.match(ctx.conveyorChoice({kind:'mutation-draw',title:'异变'},c),/生成一张/);
+});
+
+test('ban leaves pre-play skills available but blocks play-phase skills',()=>{
+ for(const skill of ['balance','coerce']){
+  const actors=[0,1,2,3].map(id=>({id,owner:id,name:'玩家'+id,count:3,resources:{ban:1},skill}));
+  const html=table(false,false,{}, {actors,skill,turnActor:0,resources:{ban:1},playSkillBlocked:skill==='coerce'});
+  assert.equal(/data-action="cv-skill-use"[^>]*disabled/.test(html),skill==='coerce');
+ }
 });

@@ -124,7 +124,7 @@ test('autoplay shows badges and cancellation while removing manual play controls
 
 test('multiplayer modes show matching counts and room-code spectating',()=>{
  const html=flow('create',{landlord:2,standard:1});
- assert.equal((html.match(/data-action="match"/g)||[]).length,5);
+ assert.equal((html.match(/data-action="match"/g)||[]).length,6);
  assert.ok(html.includes('匹配 · 2 个房间'));
  assert.ok(html.includes('匹配 · 1 个房间'));
  assert.ok(html.includes('data-action="watch"'));
@@ -194,14 +194,14 @@ test('seat reveal previews use only visible hands and keep both twin identities 
 test('S1 menus share the same mode order and standard version',()=>{
  for(const screen of ['single','create']){
   const html=flow(screen);
-  assert.deepEqual([...html.matchAll(/<h2>([^<]+)<\/h2>/g)].map(m=>m[1]),['Fieldlark414标准','Fieldlark414传送带','Fieldlark414三人','经典414','经典斗地主']);
-  assert.match(html,/四人 \/ 110张 \/ 1\.0/);
+  assert.deepEqual([...html.matchAll(/<h2>([^<]+)<\/h2>/g)].map(m=>m[1]),['Fieldlark414标准','Fieldlark414传送带','Fieldlark414三人','经典414','经典斗地主','经典掼蛋']);
+  assert.match(html,/四人 \/ 110张 \/ 1\.1/);
  }
 });
 
 test('传送带准备座位显示初始和续局等级，空位无等级',()=>{
   const ctx={state:{},playerAvatar:p=>p.name,esc:String,r:{mode:'conveyor',spectator:true,players:[{name:'甲'},{name:'乙',bot:true}]}};
-  vm.runInNewContext(source.match(/const ranks = [^;]+;/)[0]+source.slice(source.indexOf('function preparationSeats('),source.indexOf('const avatarInitial=')),ctx);
+  vm.runInNewContext(source.match(/const ranks = [^;]+;/)[0]+source.slice(source.indexOf('function preparationSeats('),source.indexOf('function playerAvatar(')),ctx);
   const grades=()=>ctx.preparationSeats(ctx.r).match(/等级 [^<]+/g);
   assert.deepEqual(grades(),['等级 3','等级 3']);
   for(const mode of ['standard','trio','basic','landlord']){
@@ -282,5 +282,44 @@ test('多模式共用进度，多奖励同时显示，删除入口仅管理员�
  c.tiers=[{kind:'points',reward:'20',repeat:true,goal:'games',progress:2,available:40},{kind:'titles',reward:'2027跨年纪念',goal:'wins',progress:1,target:3}];
  assert.match(ctx.eventsScreen(),/领取 40 积分/);
  assert.match(ctx.eventsScreen(),/获胜 3 场 · 1 \/ 3/);
- assert.equal((ctx.campaignForm().match(/type="checkbox" name="mode"/g)||[]).length,6);
+ assert.equal((ctx.campaignForm().match(/type="checkbox" name="mode"/g)||[]).length,7);
+});
+
+test('Δ and ★ stay purple in hand, spectator panel, reveal strip and enlarged hand',()=>{
+ const ctx={esc:String,ranks:{4:'4'},suits:{T:'Δ',X:'★',S:'♠',D:'♦'},selected:new Set()};
+ vm.createContext(ctx);
+ vm.runInContext(source.slice(source.indexOf('function card('),source.indexOf('function render()')),ctx);
+ vm.runInContext(source.slice(source.indexOf('function seatPlayCards('),source.indexOf('function showAuth(')),ctx);
+ vm.runInContext(source.slice(source.indexOf('function playerAvatar('),source.indexOf('async function openPlayerProfile(')),ctx);
+ const r={spectator:true,players:[{name:'甲',avatar:'v 1'}]};
+ Object.assign(ctx.ranks,{5:'5',24:'4',14:'A'});
+ const watch={mode:'conveyor',main:4,phase:'play',publicHands:[{owner:0,cards:[
+  {rank:4,suit:'S',effective:5},{rank:14,suit:'D',effective:4},
+  {rank:5,suit:'S',effective:24},{rank:4,suit:'D',effective:4}
+ ]}]};
+ for(const html of [ctx.seatRevealedHand(r,watch,0),ctx.publicHandsPanel(r,watch)]){
+  assert.match(html,/主4♠→5/);
+  assert.match(html,/A♦→主4/);
+  assert.match(html,/5♠→4/);
+  assert.match(html,/主4♦<\/span>/);
+ }
+ const marked=(skill,main)=>ctx.card({rank:5,effective:4,suit:'S',id:'1'},true,{mode:'conveyor',main,conveyor:{skill}});
+ assert.equal(marked('ascend',3),marked('chase_force',3));
+ assert.match(marked('ascend',3),/class="effective-rank">→ 4</);
+ assert.match(marked('ascend',4),/class="effective-rank">→ 主4</);
+ assert.match(ctx.playerAvatar(r.players[0],0),/src="\/api\/avatar\?v=v%201"/);
+ assert.match(ctx.publicHandsPanel(r,{publicHands:[{owner:0,cards:[]}]}),/avatar\?v=v%201/);
+ for(const bot of [true,false])assert.match(ctx.playerAvatar({name:'乙',bot},1),/<svg class="table-face"/);
+ for(const mode of ['standard','trio','basic','landlord','guandan','conveyor']){
+  for(const suit of ['T','X']){
+   const card={rank:4,suit,id:'1'},g={mode,phase:'play',publicHands:[{owner:0,cards:[card]}]};
+   for(const html of [ctx.card(card,true,g),ctx.seatPlayCards({kind:"单张",cards:[card],ranks:[4]},g),ctx.publicHandsPanel(r,g),ctx.seatRevealedHand(r,g,0)]){
+    assert.ok(html.includes('data-suit="'+suit+'"'));
+    assert.match(html,/violet-suit/);
+    assert.ok(html.includes(ctx.suits[suit]));
+   }
+  }
+ }
+ assert.doesNotMatch(ctx.visibleCard({rank:4,suit:'S'}),/violet-suit/);
+ assert.match(ctx.visibleCard({rank:4,suit:'D'}),/class="red"/);
 });

@@ -122,7 +122,9 @@ dialog::backdrop{background:rgba(38,39,35,.36);backdrop-filter:blur(3px)}
 .table-prompt{font:21px var(--serif);line-height:1.8}
 .table-sub{font-size:10px;color:var(--muted);margin-top:8px;line-height:1.8}
 .bottom-cards{display:flex;justify-content:center;gap:4px;margin-top:14px}
-.bottom-cards .mini-card{border:1px solid var(--line);background:var(--panel);border-radius:2px;padding:4px 8px;font:14px Georgia,serif}
+.bottom-cards>span:not(.red):not(.violet-suit){color:var(--ink)}
+.bottom-cards>span.red{color:var(--red)}
+.bottom-cards>span{border:1px solid var(--line);background:var(--panel);border-radius:2px;padding:4px 8px;font:14px Georgia,serif}
 .board-chip{position:absolute;top:16px;left:16px;font-size:9px;color:var(--muted);letter-spacing:1px}
 .table-log{border:1px solid var(--line);border-radius:4px;display:flex;flex-direction:column;min-height:415px;background:rgba(249,247,241,.45)}
 .match-meta{padding:14px 16px;border-bottom:1px dashed var(--line);font-size:10px;line-height:2;color:var(--muted)}
@@ -1094,7 +1096,6 @@ footer{gap:24px}
 .seat-play>.playing:has(+*){margin-bottom:3px}
 .hand .card[data-split-declaration] .effective-rank{display:none}
 .hand .card[data-split-declaration]::before{content:attr(data-split-declaration);position:absolute;bottom:3px;left:3px;z-index:2;background:var(--panel);color:var(--ink);font-size:10px;font-weight:700;white-space:nowrap}
-#view .hand .ascended-rank{top:auto;right:auto;bottom:3px;left:3px;padding:1px 3px;border:0;border-radius:3px;background:#dcefe7;color:#195649;font:700 clamp(8px,1.1vw,12px)/1.25 var(--sans)}
 .table-center .priority-clock{margin-inline:auto}
 
 #debug-panel{position:fixed;top:8px;right:8px;z-index:99;max-width:92vw;background:#202722f2;color:#fff;padding:8px 12px;border-radius:8px;font:12px/1.55 monospace}
@@ -1209,3 +1210,29 @@ footer{gap:24px}
 .rank-profile .avatar-face{margin:0 auto 14px}
 
 .point-notice{display:inline-block;background:#ffe1a5;color:#613500;border-radius:5px;padding:6px 12px;margin:6px 0;overflow-wrap:anywhere}
+
+.home-account{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.home-account .avatar-face{width:34px;height:34px}
+.player-avatar .avatar-face{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.player-avatar:has(img){padding:0;overflow:hidden}
+.main-menu [data-action="checkin"]:disabled .menu-label{font-size:clamp(14px,2vw,21px)}
+.bound-cards .red{color:var(--red)}
+:root{--suit-purple:#8237c0}
+.violet-suit,
+#view [data-suit="T"],#view [data-suit="X"],
+#view .hand .card:is([data-suit="T"],[data-suit="X"]) :is(.card-suit,.card-rank,.card-center,.card-bottom),
+:is(.public-hand-cards,.reveal-strip,.bound-cards,.seat-play-cards,.settlement-cards) .violet-suit,
+.seat-play-card.violet-suit :is(b,small),
+.hand .card:is([data-declaration$="Δ"],[data-declaration$="★"])::before{color:var(--suit-purple)!important}
+.seat-play-card .played-change.black{color:var(--ink)}
+.seat-play-card .played-change.red{color:var(--red)}
+
+.seven-picker input:is([value="T"],[value="X"])+span,.skill-suit-options input:is([value="T"],[value="X"])+span{color:var(--suit-purple)}
+
+.table-face{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover}
+.public-hand-grid .table-face{display:inline-block;width:26px;height:26px;vertical-align:middle;margin-right:6px}
+#view .seat-play-card:is([data-suit="T"],[data-suit="X"])> :is(b,small){color:var(--suit-purple)!important}
+
+/* 异变牌保留花色，以深蓝色显示判定颜色。 */
+#view .deep-blue.deep-blue,#view .deep-blue.deep-blue[data-suit],#view .hand .card.deep-blue[data-suit] :is(.card-rank,.card-suit,.card-center,.card-bottom),
+#view .seat-play-card.deep-blue[data-suit]> :is(b,small),.choice-card.deep-blue.deep-blue{color:#123b83!important}

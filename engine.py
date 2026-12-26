@@ -11,7 +11,7 @@ LABELS.update({n + PLAIN_RANK_OFFSET: LABELS[n] for n in RANKS})
 
 def printed_rank(rank):
     return rank - PLAIN_RANK_OFFSET if rank > PLAIN_RANK_OFFSET else rank
-MODES = {'landlord': 3, 'standard': 4, 'trio': 3, 'basic': 4, 'conveyor': 4}
+MODES = {'landlord': 3, 'standard': 4, 'trio': 3, 'basic': 4, 'conveyor': 4, 'guandan': 4}
 PRIORITY_ACTIONS = ('cross', 'hook', 'dot', 'dead', 'dead4')
 
 def deck(mode, dlc=False):
@@ -27,7 +27,7 @@ def deck(mode, dlc=False):
                 add(r, s)
         if mode != 'trio': add(16, 'J')
         add(17, 'J')
-    if mode not in ('landlord', 'basic'):
+    if mode not in ('landlord', 'basic', 'guandan'):
         for _ in range(1 if mode == 'trio' else 2): add(18, 'U')
     if mode == 'trio': add(17, 'J')
     if dlc and mode == 'standard':
@@ -49,6 +49,10 @@ def wing_sizes(counts, body):
     jokers = sum(counts[r] for r in (16,17) if r not in body)
     return [min(2,n-i) for n in sizes+[jokers] for i in range(0,n,2)]
 
+def airplane_leftovers(groups, start, end, size):
+    return [g[size:] if start <= rank <= end else g for rank, g in groups.items()
+            if not start <= rank <= end or len(g) > size]
+
 def wing_pairs(groups):
     # Keep the first pair of each rank available before taking repeated pairs.
     ordinary = [g for g in groups if g and g[0]['rank'] not in (16,17)]
@@ -56,34 +60,52 @@ def wing_pairs(groups):
     pools = ordinary + [jokers]
     return [g[i:i+2] for i in range(0,max(map(len,pools)),2) for g in pools if i+1<len(g)]
 
-def airplane_wings(ranks, mode):
-    if mode == 'basic' or 18 in ranks: return
+def airplane_remainder(counts, body, size, excess):
+    if any(counts[r] < size for r in body): return None
+    if any(counts[r] > size for r in body) != excess: return None
+    return counts - Counter({r: size for r in body})
+
+def airplane_wings(ranks, mode, excess=False):
+    if mode == 'basic' or 18 in ranks or (excess and mode == 'landlord'): return
     counts = Counter(map(printed_rank, ranks))
     for width in range(2, len(RANKS)):
         for unit, kind in ((1, '飞机带单'), (2, '飞机带对')):
             if len(ranks) != width * (3 + unit): continue
             for start in range(3, 16 - width):
                 body = range(start, start + width)
-                if not all(counts[r] == 3 for r in body): continue
-                wings = wing_sizes(counts, body) if mode != 'landlord' else [n for r,n in counts.items() if r not in body]
+                rest = airplane_remainder(counts, body, 3, excess)
+                if rest is None: continue
+                wings = wing_sizes(rest, ()) if mode != 'landlord' else list(rest.values())
                 if unit == 2 and (len(wings) != width or any(n != 2 for n in wings)): continue
                 yield dict(kind=kind, n=len(ranks), value=body[-1], power=0, ranks=ranks)
 
-def wide_airplanes(ranks, counts, single_wings):
+def wide_airplanes(ranks, counts, single_wings, excess=False):
     numerals = {1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八', 9: '九', 10: '十'}
     n = len(ranks)
-    for size in range(4, max(counts.values()) + 1):
+    sizes = range(4, max(counts.values()) + 1)
+    for size in reversed(sizes) if excess else sizes:
         for width in range(min(12, n // size), 1, -1):
             for start in range(3, 16 - width):
                 body = range(start, start + width)
-                if any(counts[r] != size for r in body): continue
-                wings = wing_sizes(counts, body)
+                rest = airplane_remainder(counts, body, size, excess)
+                if rest is None: continue
+                wings = wing_sizes(rest, ())
                 paired = not single_wings and bool(wings) and len(wings) % width == 0 and all(v == 2 for v in wings)
                 units = len(wings) if paired else sum(wings)
                 if units and (units % width or not 1 <= units // width <= size - 2): continue
                 label = numerals.get(size, str(size)) + '张飞机'
                 if units: label += '带' + numerals.get(units, str(units)) + ('对' if paired else '单')
                 yield dict(kind=label, n=n, value=body[-1], power=0, ranks=ranks, bodySize=size, bodyWidth=width)
+
+def airplane_options(ranks, mode, single_wings):
+    counts = Counter(map(printed_rank, ranks))
+    yield from airplane_wings(ranks, mode)
+    if mode in ('standard', 'trio'):
+        # Prefer intact groups before assigning surplus body cards to the wings.
+        yield from wide_airplanes(ranks, counts, single_wings)
+        if max(counts.values()) >= 4:
+            yield from wide_airplanes(ranks, counts, single_wings, excess=True)
+            yield from airplane_wings(ranks, mode, excess=True)
 
 def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14), prefer_plane=True):
     n = len(ranks)
@@ -123,7 +145,7 @@ def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)
             units = '两' if paired and count == 2 else numerals.get(count, str(count))
             kind = numerals.get(body, str(body)) + '带' + units + ('对' if paired else '')
             if prefer_plane and len(keys)>=2 and vals[-2]>=3:
-                plane = next(airplane_wings(ranks, mode), None) or next(wide_airplanes(ranks, Counter(map(printed_rank,ranks)), single_wings), None)
+                plane = next(airplane_options(ranks, mode, single_wings), None)
                 if plane: return plane
             return result(kind, strength(rank, main, mode))
     if mode != 'landlord':
@@ -134,11 +156,8 @@ def classify(ranks, mode='landlord', main=3, single_wings=False, pattern=(4, 14)
         v = vals[0]
         if (v == 1 and n >= (3 if mode == 'basic' else 5)) or (v == 2 and n >= (4 if mode == 'basic' else 6)) or (v == 3 and n >= 6):
             return result({1: '顺子', 2: '连对', 3: '飞机'}[v], keys[-1])
-    wings = next(airplane_wings(ranks, mode), None)
+    wings = next(airplane_options(ranks, mode, single_wings), None)
     if wings: return wings
-    if mode in ('standard', 'trio'):
-        wide = next(wide_airplanes(ranks, counts, single_wings), None)
-        if wide: return wide
     for r in keys:
         if mode != 'landlord': break
         if counts[r] != 4: continue
@@ -223,8 +242,8 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
             if not remainder and 1 <= wings <= size - 2:
                 bodies.extend((Counter({r: size}), wings, unit == 2, True) for r in RANKS)
     for body, wings, paired, unique in bodies:
-        if any(fixed[r] > body[r] for r in body): continue
-        wing_fixed = Counter({r: v for r, v in fixed.items() if r not in body})
+        if unique and any(fixed[r] > body[r] for r in body): continue
+        wing_fixed = fixed - body
         if paired:
             pairs = Counter({r:n+n%2 for r,n in wing_fixed.items() if r not in (16,17)})
             for r in (16,17): pairs[r] = wing_fixed[r]
@@ -254,6 +273,12 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
 class RuleError(ValueError): pass
 
 class Game:
+    def __new__(cls, mode=None, *args, **kwargs):
+        if cls is Game and mode=='guandan':
+            from guandan import Guandan
+            return object.__new__(Guandan)
+        return object.__new__(cls)
+
     def __init__(self, mode, players, options=None, previous=None, interactive=False):
         self.mode, self.players, self.options = mode, players, options or {}
         self.pattern = (6, 8) if mode == 'standard' and self.options.get('_alternate') else (4, 14)
@@ -618,13 +643,17 @@ class Game:
         else:
             mapped = combo['ranks']
             ranks = sorted(set(mapped))
-        return [[i for i, rank in enumerate(mapped) if rank == r] for r in ranks]
+        size = combo.get('bodySize', 3 if kind in ('飞机带单', '飞机带对') else None)
+        return [[i for i, rank in enumerate(mapped) if rank == r][:size] for r in ranks]
 
     def hui_profile(self, combo, cards):
         groups = self.body_groups(combo)
         if any(printed_rank(combo['ranks'][i]) >= 15 or combo['ranks'][i] == self.main for group in groups for i in group): return None
         suits = combo.get('suits', [c['suit'] for c in cards])
         return tuple(sorted(Counter(suits[i] for group in groups for i in group).items()))
+
+    def playing_for_other(self, seat):
+        return False
 
     def validate_play(self, seat, cards, action='play', wildcard=None, *, all_aces=False):
         if not cards or any(c['rank'] == 18 for c in cards): raise RuleError('急牌请通过赠牌使用。')
@@ -645,16 +674,15 @@ class Game:
         if seat != self.turn:
             if not old or action not in PRIORITY_ACTIONS:
                 raise RuleError('还没轮到你出牌。')
-        if old and self.last_seat == seat: raise RuleError('请等待其他玩家回应。')
+        if old and self.last_seat == seat and not self.playing_for_other(seat): raise RuleError('请等待其他玩家回应。')
         combos = interpretations(cards, self.mode, self.main, wildcard, self.pattern, all_aces)
         if not combos: raise RuleError('混子指定或牌型无效；单张黑桃A不能代替其他点数。')
         old_kind = old.get('baseKind', old['kind']) if old else ''
         if old_kind in ('飞机带单', '飞机带对') or '张飞机' in old_kind:
             for combo in combos[:]:
                 ranks = combo['ranks']
-                counts = Counter(map(printed_rank, ranks))
-                options = airplane_wings(ranks, self.mode) if old_kind.startswith('飞机') else (
-                    option for singles in (False, True) for option in wide_airplanes(ranks, counts, singles))
+                options = (option for singles in (False, True)
+                           for option in airplane_options(ranks, self.mode, singles))
                 for wings in options:
                     if wings['kind'] != old_kind: continue
                     if 'suits' in combo: wings['suits'] = combo['suits']
@@ -791,7 +819,8 @@ class Game:
                     if end - start + 1 >= minimum:
                         sets.append(seq[:])
                         if multiple == 3 and self.mode != 'basic':
-                            others = [g for r, g in groups.items() if r < start or r > end]
+                            others = (airplane_leftovers(groups, start, end, 3) if self.mode != 'landlord'
+                                      else [g for r, g in groups.items() if r < start or r > end])
                             width = end - start + 1
                             singles = [c for g in others for c in g]
                             pairs = wing_pairs(others) if self.mode != 'landlord' else [g[:2] for g in others if len(g) >= 2]
@@ -807,7 +836,7 @@ class Game:
                         width = end - start + 1
                         if width < 2: continue
                         sets.append(seq[:])
-                        others = [g for r, g in groups.items() if r < start or r > end]
+                        others = airplane_leftovers(groups, start, end, size)
                         for units in ([[c] for g in others for c in g], wing_pairs(others)):
                             for count in range(1, size - 1):
                                 needed = width * count
@@ -876,8 +905,8 @@ class Game:
                         if needed and width >= minimum:
                             body = seq + wild[:needed]
                             sets.append(body)
-                            if multiple >= 4:
-                                others = [g for r, g in natural.items() if r < start or r > end]
+                            if multiple >= 3:
+                                others = airplane_leftovers(natural, start, end, multiple)
                                 for units in ([[c] for g in others for c in g], wing_pairs(others)):
                                     for count in range(1, multiple - 1):
                                         total = width * count
@@ -965,7 +994,7 @@ class Game:
             return owners[seat] == owners[other]
         if self.mode == 'landlord':
             return seat != self.landlord and other != self.landlord
-        return self.mode in ('basic', 'standard') and other % 2 == seat % 2
+        return self.mode in ('basic', 'standard', 'guandan') and other % 2 == seat % 2
 
     def can_soon_finish(self, seat):
         if seat in self.finished or not 0 < len(self.hands[seat]) <= 2:
@@ -1075,6 +1104,48 @@ class Game:
             return min(exits, key=lambda m: (m['power'], -m['n'], m['value']))
         return None
 
+    def bomb_only_move(self, hand, moves):
+        """Spend the weakest intact bomb when there are no loose cards to shed."""
+        bombs = [m for m in moves if m['action'] == 'play' and m.get('label') in
+                 ('炸弹', '王炸', '四大天王', '同花顺', '4A4')]
+        if not bombs:
+            return None
+        # Include natural bombs too small to beat the current play. Only legal
+        # candidates can be played now, or supply a wildcard/skill combination.
+        groups = {}
+        for c in hand:
+            rank = c['rank']
+            groups.setdefault(16 if rank == 17 else rank, set()).add(c['id'])
+        covers = {frozenset(m['ids']) for m in bombs}
+        for rank, ids in groups.items():
+            if rank == 16:
+                if self.mode == 'landlord' and {c['rank'] for c in hand if c['rank'] >= 16} != {16,17}:
+                    continue
+                minimum = 4 if self.mode == 'guandan' else 2
+            elif rank == 18:
+                return None
+            else:
+                minimum = 3 if self.mode == 'basic' else 4
+            if len(ids) >= minimum:
+                covers.add(frozenset(ids))
+        # Minimize the number of bombs, without counting overlapping cards twice.
+        by_id = {c['id']: [] for c in hand}
+        for group in covers:
+            for cid in group:
+                by_id[cid].append(group)
+        if not all(by_id.values()):
+            return None
+        full = frozenset(by_id)
+        costs = {frozenset(): 0}
+        def turns(left):
+            if left not in costs:
+                pivot = min(left, key=lambda cid: len(by_id[cid]))
+                costs[left] = min((1 + turns(left - group) for group in by_id[pivot]
+                                   if group <= left), default=float('inf'))
+            return costs[left]
+        best = min(bombs, key=lambda m: (turns(full.difference(m['ids'])), m['power'], m['value']))
+        return best if turns(full.difference(best['ids'])) < float('inf') else None
+
     def bot_action(self, seat):
         if self.priority:
             if self.priority_paused(): return None
@@ -1138,6 +1209,10 @@ class Game:
         if not moves: return {'action': 'pass'}
         for move in moves:
             if len(move['ids']) == len(hand): return move
+        if not responding or not allied(self.last_seat):
+            bomb = self.bomb_only_move(hand, moves)
+            if bomb:
+                return bomb
         if self.mode == 'landlord':
             exit_move = self.landlord_two_play_exit(seat, moves, allow_contested=not responding)
             if exit_move:
