@@ -75,6 +75,9 @@ const skillOrigins={
   "mutation": "来自DLC 裂隙序章，在Season 1 Split 2新加入",
   "party": "来自DLC Fieldlark Group五周年，在Season 1 Split 1新加入"
 };
+function skillIcon(id){
+ return id?`<svg class="skill-icon" aria-hidden="true"><use href="#skill-${esc(id)}"></use></svg>`:'';
+}
 function skillDescription(skill){
  const origin=skillOrigins[skill.id];
  return (skill.disabled?'<strong class="skill-repair">该技能已被禁用，正在修复中</strong>':'')+(origin?'<em class="skill-origin">'+esc(origin)+'</em>':'')+(skill.id==='mutation'?'开局选牌：12选12\n\n':skill.id==='party'?'开局选牌：10选1\n\n':'')+esc(skill.text);
@@ -99,9 +102,9 @@ function conveyorWaiting(r){
  const botSkills=picker?.bot&&host?`<button class="secondary full" data-action="cv-skill-select" data-seat="${r.skillTurn}">为${esc(picker.name)}随机选择</button>`:'';
  const catalog=`<div class="skill-grid">${r.skills.map(s=>{
    const chosen=mine===s.id;
-   return `<button class="skill-card ${chosen?'chosen':''}" data-action="cv-skill-info" data-skill="${s.id}" aria-pressed="${chosen}"><strong>${s.name}</strong><small>${s.deal} 选 ${s.keep} · ${conveyorActiveSkills.has(s.id)?'主动技能':'按时机生效'}</small><span>${s.disabled?'已禁用':picker&&r.skillTurn===r.skillFirst&&s.keep===1?'不能首出':chosen?'已选择 ✓':'查看说明 →'}</span></button>`;
+   return `<button class="skill-card ${chosen?'chosen':''}" data-action="cv-skill-info" data-skill="${s.id}" aria-pressed="${chosen}"><strong>${skillIcon(s.id)}${s.name}</strong><small>${s.deal} 选 ${s.keep} · ${conveyorActiveSkills.has(s.id)?'主动技能':'按时机生效'}</small><span>${s.disabled?'已禁用':picker&&r.skillTurn===r.skillFirst&&s.keep===1?'不能首出':chosen?'已选择 ✓':'查看说明 →'}</span></button>`;
   }).join('')}</div>`;
- return roomHeading(r)+`<div class="conveyor-lobby"><section>${preparationSeats(r)}<div class="skill-catalog"><p>传送带 V1.1 · 可选 ${r.skills.filter(s=>!s.disabled).length} 项 ${r.options?.rmBan?" · RM 禁用："+((r.options.rmBanned||[]).map(id=>esc(conveyorSkill(id)?.name||id)).join("、")||"暂无"):""}</p>${catalog}</div></section><aside class="side-panel skill-ready"><h3>${mine?'已选 · '+esc(conveyorSkill(mine)?.name):'选择你的技能'}</h3><p>${r.options?.firstOutEndsRound?'首位走完即结束本轮 · 仅第一名加 2 分':'各自为战 · 第一名升 2 级，第二名升 1 级'}</p><p class="ready-status" role="status">${status}</p><button class="primary full" data-action="start" ${!host||!ready?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button>${host?`<button class="secondary full" data-action="bot" ${r.players.length===4?'disabled':''}>邀请规则 AI</button><button class="secondary full" data-action="model-bot" ${r.players.length===4||!state.preferences?.configured?'disabled':''}>邀请模型 AI</button>`:''}${botSkills}</aside></div>`;
+ return roomHeading(r)+`<div class="conveyor-lobby"><section>${preparationSeats(r)}<div class="skill-catalog"><p>传送带 V1.1 · 可选 ${r.skills.filter(s=>!s.disabled).length} 项 ${r.options?.rmBan?" · RM 禁用："+((r.options.rmBanned||[]).map(id=>esc(conveyorSkill(id)?.name||id)).join("、")||"暂无"):""}</p>${catalog}</div></section><aside class="side-panel skill-ready"><h3>${mine?skillIcon(mine)+'已选 · '+esc(conveyorSkill(mine)?.name):'选择你的技能'}</h3><p>${r.options?.firstOutEndsRound?'首位走完即结束本轮 · 仅第一名加 2 分':'各自为战 · 第一名升 2 级，第二名升 1 级'}</p><p class="ready-status" role="status">${status}</p><button class="primary full" data-action="start" ${!host||!ready?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button>${host?`<button class="secondary full" data-action="bot" ${r.players.length===4?'disabled':''}>邀请规则 AI</button><button class="secondary full" data-action="model-bot" ${r.players.length===4||!state.preferences?.configured?'disabled':''}>邀请模型 AI</button>`:''}${botSkills}</aside></div>`;
 }
 // Use public status and hand counts so live games and saved replays show the same modifiers.
 function levelStatuses(actor,actors){
@@ -174,7 +177,7 @@ function conveyorTable(r,g){
   const actors=c.actors.filter(a=>a.owner===s),place=g.finished.indexOf(s),skill=conveyorSkill(actors[0]?.skill??p.skill);
   const local=!r.spectator&&!r.replay&&s===r.seat, turn=actingSeat===s;
   const portrait=`<div class="seat-portrait">${playerAvatar(p,s)}<small class="seat-role">等级 ${ranks[(g.scores[s]||0)+3]}</small></div>`;
-  const details=`<div><div class="seat-meta">${place>=0?'第 '+(place+1)+' 名 · 已走完':actors.map((a,i)=>a.count+(actors.length>1?' 张（'+(i===0?'A':'B')+'）':' 张')).join(' / ')}${p.autoplay?'<span class="autoplay-status">托管中</span>':''}${p.connected===false?' · 离线':''}</div>${skill?`<button type="button" class="text-button seat-skill" data-action="cv-skill-info" data-skill="${esc(skill.id)}" aria-label="查看 ${esc(p.name)} 的技能：${esc(skill.name)}">${esc(skill.name)}</button>`:''}${actors.map((a,i)=>conveyorResources(a,actors.length>1?i===0?'A':'B':'',c.actors)).join('')}</div>`;
+  const details=`<div><div class="seat-meta">${place>=0?'第 '+(place+1)+' 名 · 已走完':actors.map((a,i)=>a.count+(actors.length>1?' 张（'+(i===0?'A':'B')+'）':' 张')).join(' / ')}${p.autoplay?'<span class="autoplay-status">托管中</span>':''}${p.connected===false?' · 离线':''}</div>${skill?`<button type="button" class="text-button seat-skill" data-action="cv-skill-info" data-skill="${esc(skill.id)}" aria-label="查看 ${esc(p.name)} 的技能：${esc(skill.name)}">${skillIcon(skill.id)}${esc(skill.name)}</button>`:''}${actors.map((a,i)=>conveyorResources(a,actors.length>1?i===0?'A':'B':'',c.actors)).join('')}</div>`;
   if(local)ownProfile=`<div class="own-player ${turn?'turn':''}" data-own-seat="${s}">${portrait}${details}</div>`;
   const plays=actors.map((a,i)=>{
    let content='';
@@ -318,15 +321,15 @@ async function conveyorPlay(){
 }
 async function conveyorUseSkill(){
  const c=state.room.game.conveyor;
- if(c.resources?.skillBan){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p>技能封禁 · 剩余 ${c.resources.skillBan} 回合</p><p class="skill-description">${skillDescription(s)}</p><button class="secondary" data-action="close">关闭</button>`);return;}
+ if(c.resources?.skillBan){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${skillIcon(s.id)}${esc(s.name)}</h2><p>技能封禁 · 剩余 ${c.resources.skillBan} 回合</p><p class="skill-description">${skillDescription(s)}</p><button class="secondary" data-action="close">关闭</button>`);return;}
  if(['mutation','bond','show','coerce','encourage'].includes(c.skill)){await gameAction('skill',{actor:c.actor});resetConveyorSelection();return;}
  const active={scavenge:'顺手牵羊',redirect:'替身',balance:'转换',gift:'恩赐',pressure:'施压',ascend:'至高强化',seven:'七音',judgment:'投骰',trade:'献祭',bond:'灵魂绑定'};
- if(!active[c.skill]){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p class="skill-description">${skillDescription(s)}</p><p>对应时机会提供操作。</p><button class="secondary" data-action="close">关闭</button>`);return;}
+ if(!active[c.skill]){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${skillIcon(s.id)}${esc(s.name)}</h2><p class="skill-description">${skillDescription(s)}</p><p>对应时机会提供操作。</p><button class="secondary" data-action="close">关闭</button>`);return;}
  const targetOptions=['gift','pressure','redirect','scavenge'].includes(c.skill)?skillOptions('target','目标',conveyorTargets(c)):'';
  const sevenOptions=c.skill==='seven'?`${skillOptions('effect','操作',[['store','储存所选手牌'],['release','指定七张牌加入手牌',c.resources.marks!==7]])}<section class="seven-picker" hidden>
   <div class="seven-suits">${Array.from({length:7},(_,i)=>`<div class="seven-suit-row">${skillOptions('markRank'+i,'第 '+(i+1)+' 张',Array.from({length:15},(_,j)=>[j+3,ranks[j+3]]))}${skillOptions('markSuit'+i,'花色',suitOptions(['S','H','C','D','T','X']))}</div>`).join('')}</div>
  </section>`:'';
- showModal('cv-skill',`<h2>${active[c.skill]}</h2><p class="skill-description">${skillDescription(conveyorSkill(c.skill))}</p>${['judgment','redirect'].includes(c.skill)?'':`<p class="skill-picked-count">当前选中 ${selected.size} 张牌。</p><div class="skill-hand-picker" aria-label="技能选牌">${state.room.game.hand.map(x=>`<button type="button" class="choice-card ${selected.has(x.id)?'chosen':''} ${x.deepBlue?'deep-blue':['T','X'].includes(x.suit)?'violet-suit':['H','D'].includes(x.suit)?'red':''}" aria-pressed="${selected.has(x.id)}" data-action="cv-skill-card" data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]}</button>`).join('')}</div>`}<form class="form" id="cv-skill-form">${targetOptions}${c.skill==='scavenge'?'<label>取牌数量<input name="value" type="number" min="1" value="1" required></label>':''}${sevenOptions}<p class="form-error"></p><button class="primary" type="submit">${c.skill==='balance'?'换 '+selected.size+' 张并结束行动':c.skill==='judgment'?'翻牌判定':'确认使用'}</button></form>`);
+ showModal('cv-skill',`<h2>${skillIcon(c.skill)}${active[c.skill]}</h2><p class="skill-description">${skillDescription(conveyorSkill(c.skill))}</p>${['judgment','redirect'].includes(c.skill)?'':`<p class="skill-picked-count">当前选中 ${selected.size} 张牌。</p><div class="skill-hand-picker" aria-label="技能选牌">${state.room.game.hand.map(x=>`<button type="button" class="choice-card ${selected.has(x.id)?'chosen':''} ${x.deepBlue?'deep-blue':['T','X'].includes(x.suit)?'violet-suit':['H','D'].includes(x.suit)?'red':''}" aria-pressed="${selected.has(x.id)}" data-action="cv-skill-card" data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]}</button>`).join('')}</div>`}<form class="form" id="cv-skill-form">${targetOptions}${c.skill==='scavenge'?'<label>取牌数量<input name="value" type="number" min="1" value="1" required></label>':''}${sevenOptions}<p class="form-error"></p><button class="primary" type="submit">${c.skill==='balance'?'换 '+selected.size+' 张并结束行动':c.skill==='judgment'?'翻牌判定':'确认使用'}</button></form>`);
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-action^="cv-"]');if(!b||b.disabled)return;
@@ -336,7 +339,7 @@ document.addEventListener('click',async e=>{
  const r=state.room;
  const allowed=!c&&!s.disabled&&canPickSkill(r)&&(r.skillFirst!==r.skillTurn||s.keep>1);
  const picker=r.players?.[r.skillTurn];
- showModal('cv-skill-info',`<h2>${esc(s.name)}</h2><p>${s.deal} 选 ${s.keep}</p><p class="skill-description">${skillDescription(s)}</p><div class="phase-actions"><button class="secondary" data-action="close">${c?'关闭':'取消'}</button>${!allowed?'':`<button class="primary" data-action="cv-skill-select" data-seat="${r.skillTurn}" data-skill="${s.id}">${picker.bot?'为'+esc(picker.name)+'选择':'确认选择'}</button>`}</div>`);}
+ showModal('cv-skill-info',`<h2>${skillIcon(s.id)}${esc(s.name)}</h2><p>${s.deal} 选 ${s.keep}</p><p class="skill-description">${skillDescription(s)}</p><div class="phase-actions"><button class="secondary" data-action="close">${c?'关闭':'取消'}</button>${!allowed?'':`<button class="primary" data-action="cv-skill-select" data-seat="${r.skillTurn}" data-skill="${s.id}">${picker.bot?'为'+esc(picker.name)+'选择':'确认选择'}</button>`}</div>`);}
  if(action==='cv-skill-select'){
   const seat=Number(b.dataset.seat),r=state.room;
   if(r.skillTurn!==seat||!canPickSkill(r)){closeModal();return;}
@@ -351,7 +354,7 @@ document.addEventListener('click',async e=>{
  if(action==='cv-choice-card'){const id=b.dataset.id;conveyorChosen=conveyorChosen.includes(id)?conveyorChosen.filter(i=>i!==id):[...conveyorChosen,id];renderedKey='';render();}
  if(action==='cv-skill-card'){const id=b.dataset.id;selected.has(id)?selected.delete(id):selected.add(id);b.classList.toggle('chosen',selected.has(id));b.setAttribute('aria-pressed',selected.has(id));$('.skill-picked-count').textContent='当前选中 '+selected.size+' 张牌。';if(c.skill==='balance')$('#cv-skill-form button[type=submit], #cv-skill-form button.primary').textContent='换 '+selected.size+' 张并结束行动';selectionUpdate();}
  if(action==='cv-skill-use'){
-  if(c.resources?.actingFor!=null){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${esc(s.name)}</h2><p class="skill-description">${skillDescription(s)}</p>`);}
+  if(c.resources?.actingFor!=null){const s=conveyorSkill(c.skill);showModal('cv-description',`<h2>${skillIcon(s.id)}${esc(s.name)}</h2><p class="skill-description">${skillDescription(s)}</p>`);}
   else conveyorUseSkill();
  }
  if(action==='cv-zone'){stashView=b.dataset.zone==='zone';selected.clear();wildcardMap={};renderedKey='';render();}

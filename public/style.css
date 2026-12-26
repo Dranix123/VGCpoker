@@ -1239,3 +1239,10 @@ footer{gap:24px}
 #view .hand .card.deep-blue[data-suit]::before,
 #view .seat-play-card.deep-blue[data-suit] :is(b,small,em,.played-change),
 .choice-card.deep-blue.deep-blue{color:#123b83!important}
+
+.skill-icon{width:1.4em;height:1.4em;vertical-align:middle;margin-right:.3em;pointer-events:none;flex:none}
+.skill-card strong{display:flex;align-items:center;font-size:clamp(14px,1.3vw,18px)}
+.seat-skill .skill-icon{background:#faf7ef;border-radius:50%;padding:.12em;width:1.55em;height:1.55em}
+@media (orientation:landscape) and (max-height:540px){
+  .skill-card strong{font-size:13px}
+}

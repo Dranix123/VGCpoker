@@ -335,7 +335,7 @@ function openPlaytestReplay(run, match){
     $('.replay-skill',stage)?.remove();
     const detail=document.createElement('aside');
     detail.className='replay-skill';
-    detail.innerHTML=`<strong>${esc(skill.name)}</strong><p>${esc(skill.text)}</p>`;
+    detail.innerHTML=`<strong>${skillIcon(skill.id)}${esc(skill.name)}</strong><p>${esc(skill.text)}</p>`;
     stage.prepend(detail);
   };
   dialog.onclick=event=>event.stopPropagation();
