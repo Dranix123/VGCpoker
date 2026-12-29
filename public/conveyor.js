@@ -259,7 +259,7 @@ function conveyorChoice(q,c){
  const cardChoice=cards.length?`<div class="choice-cards">${cards.map(x=>`<button type="button" aria-pressed="${conveyorChosen.includes(x.id)}" class="choice-card ${conveyorChosen.includes(x.id)?'chosen':''} ${x.deepBlue?'deep-blue':['T','X'].includes(x.suit)?'violet-suit':['H','D'].includes(x.suit)||x.rank===17?'red':''}" data-action="cv-choice-card" ${q.kind==='harvest-gift'&&x.rank===18?'disabled':''} data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]||'○'}${q.prices?' · '+q.prices[x.id]+'金':''}${q.kind==='stars'&&conveyorChosen.includes(x.id)?`<small class="choice-order" aria-hidden="true">${conveyorChosen.indexOf(x.id)+1}</small>`:''}</button>`).join('')}</div><p>${conveyorChosen.map(id=>{const x=cards.find(x=>x.id===id);return visibleCard(x);}).join(q.kind==='stars'?' → ':' · ')}</p>`:'<p>需要选牌时，请在手牌中选择。</p>';
  let extra='';
  const skill=q.skill===undefined?c.skill:q.skill;
- if(q.kind==='harvest-gift')extra+=skillOptions('target','赠送给',conveyorTargets(c));
+ if(q.kind==='harvest-gift'||(q.kind==='gift-card'&&q.targets))extra+=skillOptions('target','赠送给',conveyorTargets(c));
  if(q.kind==='deal'&&skill==='request'){
   const alternate={redirect:['redirect','转给别人'],request:['request','向其他人窃取'],trade:['judge','翻牌判定']}[skill];
   extra+=skillOptions('effect','方式',[['normal','普通发牌'],alternate]);

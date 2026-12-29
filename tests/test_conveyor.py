@@ -888,6 +888,49 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(len(c.hands[0]),3)
         self.conservation(g)
 
+    def test_empty_pile_gift_finish_visible_to_spectators(self):
+        for skill,expected in [('anchor',2),('gather',1)]:
+            with self.subTest(skill=skill):
+                g=self.game('gift',skill,'balance','anchor')
+                c=self.table(g,[[15],[7],[8],[9]])
+                c.discard,c.pile=c.pile,[]
+                card=c.hands[0][0]
+                g.action(0,'skill',target=1)
+                g.action(0,'choice',[card['id']])
+                actors=g.view(None)['conveyor']['actors']
+                self.assertTrue(actors[0]['finished'])
+                self.assertEqual(actors[1]['count'],expected)
+                self.assertIn(card,c.hands[1] if skill=='anchor' else c.discard)
+                self.assertEqual(any('无牌可补' in line for line in c.log),skill=='gather')
+                self.conservation(g)
+
+    def test_gift_retargets_after_recipient_finishes(self):
+        g=self.game('gift','balance','anchor','anchor')
+        c=self.table(g,[[7],[(18,'U')],[8],[10]])
+        g.action(0,'skill',target=1)
+        g.action(1,'urgent',[c.hands[1][0]['id']],effect='shield')
+        self.assertIn(1,c.finished)
+        self.assertEqual(c.pending[0]['targets'],[2,3])
+        with self.assertRaises(RuleError):g.action(0,'choice',[c.hands[0][0]['id']],target=1)
+        move=g.bot_action(0)
+        g.action(0,**move)
+        self.assertEqual(len(c.hands[move['target']]),2)
+        self.assertEqual(c.hands[1],[])
+        self.conservation(g)
+
+    def test_gift_last_card_after_rotation_is_announced(self):
+        g=self.game('gift','balance','anchor','anchor')
+        c=self.table(g,[[7],[(18,'U'),9],[8],[10]])
+        g.action(0,'skill',target=1)
+        g.action(1,'urgent',[c.hands[1][0]['id']],effect='rotate')
+        card,=c.hands[0]
+        g.action(0,'choice',[card['id']])
+        self.assertIn(card,c.hands[1])
+        self.assertIn(0,c.finished)
+        self.assertTrue(any('恩赐，赠给玩家1' in line for line in c.log))
+        self.assertFalse(any('不出' in line for line in c.log))
+        self.conservation(g)
+
     def test_gift_replaces_ordinary_deal(self):
         g=self.game('gift');c=self.table(g,[[4,5],[7],[8],[9]])
         g.action(0,'skill',[c.hands[0][0]['id']],target=1)
@@ -1341,7 +1384,18 @@ class ConveyorRules(unittest.TestCase):
         g.action(0,'auto',[x['id'] for x in c.hands[0][:3]])
         self.assertEqual(c.last['kind'],'4A4')
         g=self.game('formation');c=self.table(g,[[5,5,5]+[7]*10,[7],[8],[9]])
-        g.action(0,'auto',[x['id'] for x in c.hands[0][:3]]);self.assertEqual(c.last['kind'],'炸弹')
+        pair=[x['id'] for x in c.hands[0][:2]]
+        triple=pair+[c.hands[0][2]['id']]
+        self.assertEqual(g.preview_play(0,pair),'对子')
+        self.assertEqual(g.preview_play(0,triple),'三张')
+        c.discard,c.pile=c.pile,[]
+        self.assertEqual(g.preview_play(0,pair),'炸弹')
+        self.assertEqual(g.preview_play(0,triple),'炸弹')
+        c.bottom_cards([c.discard[0]])
+        self.assertEqual(g.preview_play(0,pair),'对子')
+        c.resources[0]['reinforced']=True
+        self.assertEqual(g.preview_play(0,triple),'炸弹')
+        self.assertEqual(g.preview_play(0,pair),'对子')
 
     def test_suitmark_triggers_on_single_suit_normal_play_and_special_reply(self):
         for prior,reply,kind in (([6],[(8,'S')],'play'),([8],[(8,'S'),(8,'S')],'cross')):
@@ -1542,7 +1596,53 @@ class ConveyorRules(unittest.TestCase):
         c.turn = 1
         ids = [card['id'] for card in c.hands[1][:2]]
         self.assertEqual(g.preview_play(1,ids),'对子')
-        self.assertEqual(g.preview_play(1,ids,{card_id:9 for card_id in ids}),'对子')
+        with self.assertRaises(RuleError):
+            g.preview_play(1,ids,{card_id:9 for card_id in ids})
+
+    def test_only_active_wild_can_pair_spade_ace_with_joker(self):
+        for skill, banned in [('balance',0), ('wild',1), ('wild',0)]:
+            for joker in (16,17):
+                with self.subTest(skill=skill,banned=banned,joker=joker):
+                    g=self.game(skill,'anchor','anchor','anchor')
+                    c=self.table(g,[[(14,'S'),(joker,'J')],[7],[8],[9]])
+                    c.resources[0]['skillBan']=banned
+                    ids=[card['id'] for card in c.hands[0]]
+                    declaration={ids[0]:joker}
+                    if skill=='wild' and not banned:
+                        self.assertEqual(g.preview_play(0,ids,declaration),'王炸')
+                    else:
+                        for wildcard in (None,declaration):
+                            with self.assertRaises(RuleError):g.preview_play(0,ids,wildcard)
+                        self.assertFalse(any(m['label']=='王炸' for m in c.candidates(0)))
+
+    def test_wild_requires_natural_anchor(self):
+        g=self.game('wild')
+        c=self.table(g,[[13,14,9,17],[8],[9],[10]])
+        k,a,n,j=[card['id'] for card in c.hands[0]]
+        for value in (9,17,dict(rank=13,suit='C')):
+            with self.assertRaises(RuleError):
+                g.preview_play(0,[k,a],{k:value,a:value})
+        self.assertEqual(g.preview_play(0,[k,a],{a:13}),'对子')
+        self.assertEqual(g.preview_play(0,[k,a,n],{k:9,a:9}),'三张')
+        self.assertEqual(g.preview_play(0,[k,j],{k:17}),'王炸')
+        from engine import interpretations
+        self.assertEqual({m['value'] for m in interpretations(c.hands[0][:2],'standard',3,all_aces=True)}, {13,14})
+
+    def test_urgent_judgments_return_to_bottom(self):
+        for skill in ('show','party','blaze'):
+            with self.subTest(skill=skill):
+                g=self.game(skill,'anchor','anchor','anchor')
+                c=self.table(g,[[7,8],[8],[9],[10]])
+                urgent=c.pile[0]
+                urgent.update(rank=18,suit='U')
+                if skill=='show': c.performance(0)
+                elif skill=='party': c.party_lead(0)
+                else:
+                    c.resources[0]['normalPass']=True
+                    c.end_deal(0,played=False)
+                self.assertEqual(c.judgment_cards[0][-1]['rank'],18)
+                self.assertEqual(c.pile[-1],urgent)
+                self.conservation(g)
 
     def test_redirect_replaces_urgent_only_in_initial_deal(self):
         g=self.game('redirect','anchor','anchor','anchor')
@@ -1550,7 +1650,7 @@ class ConveyorRules(unittest.TestCase):
         c.pile[0].update(rank=18,suit='U')
         c.pile[2].update(rank=18,suit='U')
         self.assertNotEqual(c.gain(0,1,initial=True)[0]['rank'],18)
-        self.assertEqual(c.discard[-1]['rank'],18)
+        self.assertEqual(c.pile[-1]['id'],'pile-0')
         self.assertEqual(c.gain(0,1)[0]['rank'],18)
         self.conservation(g)
 

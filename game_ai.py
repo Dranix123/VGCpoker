@@ -150,6 +150,10 @@ def choice_moves(core, actor, choice):
         for value in (0, 1): yield dict(action='choice', value=value)
     elif kind=='star-count':
         for n in range(choice['maximum']+1):yield dict(action='choice',value=n)
+    elif kind=='gift-card' and choice.get('targets'):
+        for target in choice['targets']:
+            for card in hand:
+                yield dict(action='choice',target=target,ids=[card['id']])
     elif kind=='harvest-gift':
         urgent = [c['id'] for c in cards if c['rank']==18]
         if not urgent: yield dict(action='choice',ids=[])
@@ -230,7 +234,7 @@ def skill_moves(core, actor, ordinary):
         maximum = min(len(core.pile), core.draw_limit(actor, len(hand)))
         for ids in card_selections(ordered, 1, maximum):
             yield dict(action='skill', ids=ids)
-    elif key == 'gift' and core.can_draw(core.draw_limit(actor, 2)):
+    elif key == 'gift' and hand:
         for target in targets:
             for card in hand:
                 yield dict(action='skill', ids=[card['id']], target=target)

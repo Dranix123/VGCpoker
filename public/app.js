@@ -851,7 +851,7 @@ function showWildcard(){
   const wild=fresh.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id)));
   if(state.room?.game?.conveyor?.skill!=='wild'&&fresh.length>1&&fresh.every(card=>card.rank===14)&&!(state.room?.mode==='conveyor'&&activeSplits().length>0)){toast('全是 A 时按原点数和花色出牌。');return;}
   const conveyor=state.room?.mode==='conveyor', label=state.room?.game?.conveyor?.skill==='wild'?'A 和 K':'黑桃 A';
-  if(!wild.length||selected.size===1){toast('单张 A 按原点数和花色出牌；配牌请再选一张。');return;}
+  if(!wild.length||selected.size===1){toast('单张牌不能替代，请再选一张牌。');return;}
   if(conveyor){
     const options=wild.map((c,i)=>{
       const declared=wildcardMap[c.id];
@@ -1115,7 +1115,13 @@ document.addEventListener('submit',async e=>{
  if(f.id==='join-form'){const code=$('#join-code').value;requireUser(async()=>{await mutation('join',{code,...(screen==='single'?{single:true}:{})});});return;}
  const error=$('.form-error',f);const submit=$('button[type=submit]',f);if(submit)submit.disabled=true;
  try{
- if(f.id==='wildcard-form'){const data=new FormData(f);wildcardMap=Object.fromEntries([...data].filter(([name])=>name.startsWith('rank:')).map(([name,v])=>{const id=name.slice(5);return [id,{rank:Number(v),suit:data.get('suit:'+id)}];}));closeModal();renderedKey='';render();}
+ if(f.id==='wildcard-form'){const data=new FormData(f);const declarations=Object.fromEntries([...data].filter(([name])=>name.startsWith('rank:')).map(([name,v])=>{const id=name.slice(5);return [id,{rank:Number(v),suit:data.get('suit:'+id)}];}));
+   const cards=state.room.game.hand.filter(c=>selected.has(c.id));
+   if(!cards.some(c=>!declarations[c.id]||(declarations[c.id].rank===c.rank&&declarations[c.id].suit===c.suit))){
+     toast('使用赖子时至少保留一张原点数、原花色的牌。');return;
+   }
+   wildcardMap=declarations;closeModal();renderedKey='';render();
+ }
  if(f.id==='bonus-form'){
   const data=new FormData(f),choice=data.get('kind'),kind=choice.split('|')[0];
   await api('checkin-extra',{day:data.get('day'),deadline:data.get('deadline'),rule:data.get('rule'),target:Number(data.get('target')),kind,reward:kind==='points'?data.get('amount'):choice.slice(kind.length+1)});

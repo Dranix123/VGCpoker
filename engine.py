@@ -183,6 +183,14 @@ def valid_wildcard(value):
     if isinstance(value, dict) and (set(value) - {'rank', 'suit'} or value.get('suit', 'S') not in ('S', 'H', 'C', 'D', 'T')): return False
     return wildcard_rank(value) in RANKS
 
+def has_natural_card(cards, wildcard):
+    for card in cards:
+        rank = card.get('printedRank', card['rank'])
+        value = wildcard.get(card['id'], rank) if isinstance(wildcard, dict) else wildcard
+        if wildcard_rank(value) == rank and (not isinstance(value, dict) or value.get('suit', card['suit']) == card['suit']):
+            return True
+    return False
+
 def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=False):
     ranks = [c['rank'] for c in cards]
     original = [c.get('printedRank', c['rank']) for c in cards]
@@ -198,6 +206,7 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
         else:
             if wildcard not in RANKS: return []
             for i in wild: ranks[i] = wildcard
+        if len(wild) == len(cards) and not has_natural_card(cards, wildcard): return []
         result = classifications(ranks, mode, main, pattern)
         if isinstance(wildcard, dict):
             for combo in result: combo['suits'] = [wildcard.get(c['id'], {}).get('suit', c['suit']) if isinstance(wildcard.get(c['id']), dict) else c['suit'] for c in cards]
@@ -264,6 +273,11 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
         if any(target[r] < v for r, v in fixed.items()): continue
         missing = list((target - fixed).elements())
         if len(missing) != len(wild) or any(r >= 16 for r in missing): continue
+        if not fixed:
+            anchor = next((i for i in wild if original[i] in missing), None)
+            if anchor is None: continue
+            j = missing.index(original[anchor])
+            missing[anchor], missing[j] = missing[j], missing[anchor]
         rr = ranks[:]
         for i, r in zip(wild, missing): rr[i] = r
         for combo in classifications(rr, mode, main, pattern):
