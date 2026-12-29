@@ -143,6 +143,7 @@ function showModal(kind, content) {modalKind=kind; $('#modal-content').innerHTML
 function closeModal() {modal.close(); modalKind='';}
 function requireUser(fn) {if(!state.user) {showAuth();return;} fn();}
 function card(c, interactive=false, g=null) {
+  if(c.blind)return `<button class="card ${selected.has(c.id)?'selected':''}" data-card="${esc(c.id)}" aria-label="失明，未知手牌" aria-pressed="${selected.has(c.id)}" ${interactive?'':'disabled'}><span class="card-rank">?</span></button>`;
   const purple = ['T','X'].includes(c.suit);
   const red = c.suit==='H'||c.suit==='D'||c.rank===17;
   const wild = g?.mode==='guandan'?c.suit==='H'&&c.rank===g.main:g && !['landlord','basic','guandan'].includes(g.mode) && c.suit==='S' && c.rank===14;
@@ -770,9 +771,9 @@ async function gameAction(action,extra={}){
 function wildRank(value){return typeof value==='object'?value?.rank:value;}
 function wildcardPayload(){
   const cards=(state.room?.game?.hand||[]).filter(c=>selected.has(c.id));
-  const wildIds=new Set(cards.filter(c=>c.rank===14&&(c.suit==='S'||state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id))).map(c=>c.id));
+  const wildIds=new Set(cards.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id))).map(c=>c.id));
   if(!wildIds.size)return undefined;
-  if(cards.every(c=>c.rank===14)&&(!state.room?.game?.conveyor||!conveyorDouble||!activeSplits().length))return undefined;
+  if(state.room?.game?.conveyor?.skill!=='wild'&&cards.every(c=>c.rank===14)&&(!state.room?.game?.conveyor||!conveyorDouble||!activeSplits().length))return undefined;
   const map=Object.fromEntries(Object.entries(wildcardMap).filter(([id,value])=>wildIds.has(id)&&wildRank(value)>=3&&wildRank(value)<=(state.room?.game?.conveyor?.skill==='wild'?17:15)));
   return Object.keys(map).length?map:undefined;
 }
@@ -847,15 +848,15 @@ function updateActionFeedback(r,g,canAct,canUrgent){
 }
 function showWildcard(){
   const fresh=state.room?.game?.hand.filter(c=>selected.has(c.id))||[];
-  const wild=fresh.filter(c=>c.rank===14&&(c.suit==='S'||state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id)));
-  if(fresh.length>1&&fresh.every(card=>card.rank===14)&&!(state.room?.mode==='conveyor'&&activeSplits().length>0)){toast('全是 A 时按原点数和花色出牌。');return;}
-  const conveyor=state.room?.mode==='conveyor', label=state.room?.game?.conveyor?.skill==='wild'?'A':'黑桃 A';
+  const wild=fresh.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id)));
+  if(state.room?.game?.conveyor?.skill!=='wild'&&fresh.length>1&&fresh.every(card=>card.rank===14)&&!(state.room?.mode==='conveyor'&&activeSplits().length>0)){toast('全是 A 时按原点数和花色出牌。');return;}
+  const conveyor=state.room?.mode==='conveyor', label=state.room?.game?.conveyor?.skill==='wild'?'A 和 K':'黑桃 A';
   if(!wild.length||selected.size===1){toast('单张 A 按原点数和花色出牌；配牌请再选一张。');return;}
   if(conveyor){
     const options=wild.map((c,i)=>{
       const declared=wildcardMap[c.id];
-      const points=wildRanks().concat(label==='A'?[16,17]:[]).map(n=>[n,ranks[n]]);
-      const rankOptions=skillOptions('rank:'+c.id,'第 '+(i+1)+' 张 '+ranks[c.rank]+suits[c.suit]+' 的点数',points,{value:wildRank(declared)??14});
+      const points=wildRanks().concat(label==='A 和 K'?[16,17]:[]).map(n=>[n,ranks[n]]);
+      const rankOptions=skillOptions('rank:'+c.id,'第 '+(i+1)+' 张 '+ranks[c.rank]+suits[c.suit]+' 的点数',points,{value:wildRank(declared)??c.rank});
       const suitPicker=skillOptions('suit:'+c.id,'花色',suitOptions(),{className:'skill-suit-options',value:declared?.suit??c.suit});
       return `<section class="skill-card-pair">${rankOptions}${suitPicker}</section>`;
     }).join('');
@@ -895,11 +896,11 @@ function selectionUpdate(){
  const hint=$('[data-action="hint"]');if(hint)hint.disabled=!!g.conveyor?.mustScavenge;
  const wildcardButton=$('[data-action="declare-wild"]');
  if(wildcardButton){
-   const hasOther=g.hand.some(c=>selected.has(c.id)&&(c.rank!==14||g.conveyor&&splitFor(c.id)));
-   wildcardButton.hidden=!hasOther||!g.hand.some(c=>selected.has(c.id)&&c.rank===14&&(c.suit==='S'||g.conveyor?.skill==='wild')&&(!g.conveyor||!splitFor(c.id)));
+   const hasOther=g.conveyor?.skill==='wild'&&selected.size>1||g.hand.some(c=>selected.has(c.id)&&(c.rank!==14||g.conveyor&&splitFor(c.id)));
+   wildcardButton.hidden=!hasOther||!g.hand.some(c=>selected.has(c.id)&&(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&g.conveyor?.skill==='wild')&&(!g.conveyor||!splitFor(c.id)));
    const declared=wildcardPayload();
    for(const card of $$('.hand [data-card]')){
-     const match=g.hand.find(c=>c.id===card.dataset.card&&c.rank===14&&(c.suit==='S'||g.conveyor?.skill==='wild'));
+     const match=g.hand.find(c=>c.id===card.dataset.card&&(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&g.conveyor?.skill==='wild'));
      const change=match&&selected.has(match.id)?(typeof declared==='object'?declared[match.id]:declared):null;
      if(change)card.dataset.declaration='→'+ranks[wildRank(change)]+(suits[change.suit]||'');
      else delete card.dataset.declaration;
@@ -915,7 +916,7 @@ function selectionUpdate(){
      }
    }
  }
- if(splitButton)splitButton.hidden=!g.hand.some(c=>selected.has(c.id)&&[13,14,15,g.main].includes(c.rank));
+ if(splitButton)splitButton.hidden=!ownTurn||!!g.conveyor?.resources?.ban||!!g.conveyor?.resources?.skillBan||g.conveyor?.resources?.splitAt!=null&&g.conveyor.resources.splitAt===g.conveyor.resources.turns||!g.hand.some(c=>selected.has(c.id)&&[14,15,g.main].includes(c.rank));
  if($('.action-feedback'))updateActionFeedback(r,g,canAct,canUrgent);
 }
 function canActNow(r,g){

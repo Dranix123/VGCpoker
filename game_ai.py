@@ -148,6 +148,12 @@ def choice_moves(core, actor, choice):
     size = len(cards)
     if kind in ('mutation-window', 'mutation-draw'):
         for value in (0, 1): yield dict(action='choice', value=value)
+    elif kind=='star-count':
+        for n in range(choice['maximum']+1):yield dict(action='choice',value=n)
+    elif kind=='harvest-gift':
+        yield dict(action='choice',ids=[])
+        for target in core.active():
+            if target!=actor:yield dict(action='choice',target=target,ids=[c['id'] for c in cards])
     elif kind == 'stars':
         ids = [card['id'] for card in cards]
         yield dict(action='choice', ids=ids)
@@ -170,8 +176,8 @@ def choice_moves(core, actor, choice):
         for value in values:
             yield dict(action='choice', value=value)
         skill = choice.get('skill')
-        if kind == 'deal' and skill in ('trade', 'request'):
-            yield dict(action='choice', effect='judge' if skill == 'trade' else 'request')
+        if kind == 'deal' and skill=='request':
+            yield dict(action='choice', effect='request')
         if kind == 'deal' and skill == 'redirect':
             for target in core.active():
                 if target != actor:
@@ -211,7 +217,7 @@ def skill_moves(core, actor, ordinary):
                 if any(q['kind'] == 'duel' for q in core.pending) and card in core.duel['choices'].values():
                     continue
                 for target in targets:
-                    if core.can_draw(core.draw_limit(target, 4)):
+                    if not core.protected(target):
                         yield dict(action='skill', ids=[card['id']], target=target)
     if actor != core.turn or core.pending:
         return
@@ -246,15 +252,15 @@ def skill_moves(core, actor, ordinary):
         if marks == 7:
             for start in range(3, 9):
                 yield dict(action='skill', effect='release', ranks=list(range(start, start + 7)))
-    elif key == 'judgment' and not ordinary and core.pile and core.higher_combos():
+    elif key == 'judgment' and core.higher_combos():
         yield dict(action='skill')
     elif key == 'trade':
         for card in hand:
             rank = card['rank']
-            count = 6 if rank in (16, 17) else 5 if rank == core.main else 4 if rank == 15 else 0
+            count = 8 if rank in (16, 17) else 6 if rank == core.main else 5 if rank == 15 else 0
             if count and core.can_draw(core.draw_limit(actor, count)):
                 yield dict(action='skill', ids=[card['id']])
-    elif key == 'bond':
+    elif key == 'formless' and core.resources[actor]['energy']==100 and not core.resources[actor].get('freeForm'):
         yield dict(action='skill')
 
 

@@ -331,13 +331,13 @@ class Playtest(unittest.TestCase):
         game.action(0,**select_model_move(game,0,0,moves,{'action':'choice','ids':[]}))
         card=core.hands[2].pop()
         core.discard.append(card)
-        core.resources[1]['money'] = 4
+        core.resources[1]['money'] = core.price(card)
         core.offer(1, 'buy', '聚宝', cards=[card])
         moves = alternatives(game, core, 1, game.bot_action(1))
         buy = select_model_move(game, 1, 1, moves, {'action': 'choice', 'ids': [card['id']]})
         game.action(1, **buy)
         self.assertIn(card, core.hands[1])
-        self.assertEqual(core.resources[1]['money'], 3)
+        self.assertEqual(core.resources[1]['money'], 0)
 
     def test_model_can_keep_urgent_card_or_use_it_outside_its_turn(self):
         from test_conveyor import ConveyorRules
