@@ -199,10 +199,10 @@ test('a skill selected by another player still opens its description',()=>{
  assert.ok(html.includes('查看说明'));
 });
 
-test('trade offers a judgment during the draw phase',()=>{
+test('trade no longer offers a judgment during the draw phase',()=>{
  const ctx=context({q:{kind:'deal',seat:0,title:'献祭',maximum:1},c:{actor:0,actors:[],skill:'trade'}});
  const html=vm.runInContext('conveyorChoice(q,c)',ctx);
- assert.match(html,/value="judge"[^>]*><span>翻牌判定/);
+ assert.doesNotMatch(html,/value="judge"[^>]*><span>翻牌判定/);
  assert.doesNotMatch(html,/<select/);
 });
 
@@ -240,23 +240,24 @@ test('a changed suit uses its own color',()=>{
  const html=vm.runInContext("seatPlayCards({kind:'单张',cards:[{rank:14,suit:'H'}],ranks:[4],suits:['C']},{})",ctx);
  assert.match(html,/♥<span class="played-change black">→4♣/);
 });
-test('single source split into three and restore natural ranks',async()=>{
- let submit;
+test('split submits one source and three physical results, cancel sends nothing',async()=>{
+ let submit;const events=[];
  const ctx=context({
   document:{addEventListener:(event,fn)=>{if(event==='submit')submit=fn;}},
   HTMLFormElement:class{},FormData:class{get(name){return this.constructor.values[name]}},
-  wildcardMap:{},closeModal(){},selectionUpdate(){},toast:assert.fail
+  wildcardMap:{},closeModal(){},gameAction:(action,args)=>{events.push([action,args]);return false},toast:assert.fail
  });
  ctx.state.room={game:{main:3,conveyor:{actor:0},hand:[{id:'k',rank:13},{id:'two',rank:15}]}};
  ctx.selected=new Set(['k','two']);
  const form=new ctx.HTMLFormElement();form.id='cv-double-form';
- ctx.FormData.values={sourceCard:'k',size:'3',rank0:'4',rank1:'4',rank2:'4',suit0:'H',suit1:'C',suit2:'S'};
+ ctx.FormData.values={sourceCard:'two',size:'3',rank0:'4',rank1:'4',rank2:'4',suit0:'H',suit1:'C',suit2:'S'};
  const apply=value=>submit({target:form,preventDefault(){},submitter:{value}});
  await apply('');
- assert.equal(vm.runInContext('activeSplits().length',ctx),1);
- assert.equal(vm.runInContext("splitFor('k').ranks.length",ctx),3);
+ assert.equal(events[0][0],'skill');
+ assert.equal(events[0][1].ids.join(','),'two');
+ assert.equal(events[0][1].ranks.join(','),'4,4,4');
  await apply('reset');
- assert.equal(vm.runInContext('activeSplits().length',ctx),0);
+ assert.equal(events.length,1);
 });
 
 test('single skill catalog retains document order and italic origin',()=>{
@@ -270,7 +271,7 @@ test('hand levels combine effects, immunity, duration and balance per identity',
  const actor={id:0,skill:'chase_force',count:6,resources:{lower:2}},actors=[actor,{id:1,skill:'equilibrium',count:4,resources:{}}];
  const ctx=context({actor,actors});
  const render=()=>vm.runInContext("conveyorResources(actor,'A',actors)",ctx);
- assert.match(render(),/手牌减少2级（平衡）/);
+ assert.match(render(),/手牌减少3级（追击）/);
  assert.match(render(),/手牌减少1级（烙印）剩余2回合/);
  actor.resources.chase=4;
  assert.match(render(),/手牌减少1级（烙印）/);
@@ -287,7 +288,7 @@ test('each status shows its own expiry and clears independently',()=>{
  const ctx=context({actor});
  const render=()=>vm.runInContext('conveyorResources(actor)',ctx);
  const html=render();
- for(const text of ['禁用技能（阴影）剩余1回合','手牌增加3级（狂欢）剩余3回合','手牌减少1级（烙印）剩余2回合','禁手（死斗）剩余1回合','禁用技能（施压）剩余3回合','免抽（急牌）剩余3回合','强制明牌（阴影）剩余2回合','（演出）至下次出牌'])assert.ok(html.includes(text),text);
+ for(const text of ['禁用技能（阴影）剩余1回合','手牌增加3级（狂欢）至其他玩家获得自由牌权','手牌减少1级（烙印）剩余2回合','禁手（死斗）剩余1回合','禁用技能（施压）剩余3回合','免抽（急牌）剩余3回合','强制明牌（阴影）剩余2回合','（演出）至下次出牌'])assert.ok(html.includes(text),text);
  actor.resources.ban=0;
  assert.doesNotMatch(render(),/禁手/);
  assert.match(render(),/禁用技能（施压）剩余3回合/);
@@ -335,7 +336,7 @@ test('藏拙展示区可选牌取回，绑定手牌区分红色与紫色',()=>{
 test('mutation exposes targets, skip and empty-pile options',()=>{
  const ctx=context();
  const skill=ctx.skillDescription({id:'mutation',text:'异变'});
- assert.match(skill,/裂隙序章.*Season 1 Split 2/);
+ assert.match(skill,/裂隙第一章.*Season 1 Split 2/);
  assert.match(skill,/12选12/);
  const c={actors:[{id:1,name:'甲'}]};
  const prompt=ctx.conveyorChoice({kind:'mutation-window',targets:[1],title:'异变'},c);

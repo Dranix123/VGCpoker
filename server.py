@@ -633,6 +633,7 @@ def perform_game_action(room, seat, move):
     g = room['game']
     pressure = g.mode == 'conveyor' and move.get('action') == 'skill' and g.core.skills[g.actor(seat, move.get('actor'))] in ('pressure','mutation')
     pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='retrieve' and g.core.skills[g.actor(seat,move.get('actor'))]=='stash')
+    pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='release' and g.core.skills[g.actor(seat,move.get('actor'))]=='seven')
     choice = g.mode == 'conveyor' and move.get('action') == 'choice' and g.core.pending and g.core.owners[g.core.pending[0]['seat']] == seat
     urgent = move.get('action') == 'urgent'
     responder = priority_responder(g)
@@ -765,6 +766,9 @@ def room_view(room, uid):
         if g.mode=='conveyor' and not watching:
             game['publicHands'].extend(dict(owner=core.owners[i],actor=i,cards=core.visible_hand(i))
                 for i,state in enumerate(core.resources) if state.get('reveal') and core.owners[i] not in shown)
+            if g.phase == 'play':
+                game['publicHands'] = [h for h in game['publicHands']
+                    if h['owner'] != seat or not core.resources[h['actor']]['blind']]
         if g.mode != 'conveyor' and not watching and g.phase != 'over':
             game['tension'] = any(0 < initial and len(hand) * 10 <= initial * 3 for hand, initial in zip(core.hands, core.initial_counts))
             if g.mode != 'landlord':

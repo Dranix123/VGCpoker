@@ -186,8 +186,8 @@ def valid_wildcard(value):
 def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=False):
     ranks = [c['rank'] for c in cards]
     original = [c.get('printedRank', c['rank']) for c in cards]
-    wild = [i for i, c in enumerate(cards) if original[i] == 14 and (all_aces or c['suit'] == 'S')]
-    if original and all(rank == 14 for rank in original):
+    wild = [i for i, c in enumerate(cards) if (original[i] in (13,14) if all_aces else original[i]==14 and c['suit']=='S')]
+    if original and not all_aces and all(rank == 14 for rank in original):
         return classifications(ranks, mode, main, pattern) if wildcard is None else []
     if wildcard is not None:
         if mode in ('landlord', 'basic') or len(cards) < 2 or not wild: return []

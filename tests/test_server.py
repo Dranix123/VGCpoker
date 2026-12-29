@@ -1022,7 +1022,7 @@ class ServerIntegration(unittest.TestCase):
         c.phase='play'; c.pending=[]; c.turn=0
         card=dict(id='public-buy',rank=9,suit='D')
         c.discard.append(card)
-        c.resources[0]['money']=4
+        c.resources[0]['money']=c.price(card)
         c.offer(0,'buy','聚宝',cards=[card])
         server.perform_game_action(room,0,{'action':'choice','ids':[card['id']]})
         for seat, user in enumerate(self.users):
@@ -1835,7 +1835,7 @@ class ServerIntegration(unittest.TestCase):
         core = fixture.table(game,[[4,9],[8],[10],[11,12]])
         card = core.hands[3].pop()
         core.discard.append(card)
-        core.resources[0]['money'] = 4
+        core.resources[0]['money'] = core.price(card)
         core.offer(0,'buy','聚宝',cards=[card])
         expected = {'action':'choice','ids':[card['id']]}
         response = unittest.mock.MagicMock()
@@ -1850,10 +1850,10 @@ class ServerIntegration(unittest.TestCase):
         self.assertEqual(prompt['base']['choice']['kind'],'buy')
         self.assertIn('各自为战',prompt['table']['goal'])
         self.assertEqual(move,{**expected,'actor':0})
-        self.assertEqual(core.resources[0]['money'],4)
+        self.assertEqual(core.resources[0]['money'],core.price(card))
         game.action(0,**move)
         self.assertIn(card,core.hands[0])
-        self.assertEqual(core.resources[0]['money'],3)
+        self.assertEqual(core.resources[0]['money'],0)
 
     def test_conveyor_room_selection_start_and_private_view(self):
         client=self.clients[0]
