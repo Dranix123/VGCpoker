@@ -124,7 +124,7 @@ test('autoplay shows badges and cancellation while removing manual play controls
 
 test('multiplayer modes show matching counts and room-code spectating',()=>{
  const html=flow('create',{landlord:2,standard:1});
- assert.equal((html.match(/data-action="match"/g)||[]).length,6);
+ assert.equal((html.match(/data-action="match"/g)||[]).length,7);
  assert.ok(html.includes('匹配 · 2 个房间'));
  assert.ok(html.includes('匹配 · 1 个房间'));
  assert.ok(html.includes('data-action="watch"'));
@@ -191,11 +191,22 @@ test('seat reveal previews use only visible hands and keep both twin identities 
  assert.match(ctx.seatRevealedHand({...room,replay:true},game,1),/id="replay-revealed-1"/);
 });
 
+test('brawl offers two to four skills and conveyor room settings',()=>{
+  let html='';
+  const ctx={screen:'create',state:{preferences:{}},names:{brawl:'Fieldlark414大乱斗'},esc:String,
+    conveyorCreateOptions:()=>'<input name="disableRmBan">',showModal:(_,content)=>{html=content;}};
+  vm.runInNewContext(source.slice(source.indexOf('function showCreate('),source.indexOf('async function showLeaderboard('))+";showCreate('brawl')",ctx);
+  assert.match(html,/Fieldlark414大乱斗/);
+  assert.match(html,/name="skillCount".*value="2".*value="3".*value="4"/);
+  assert.match(html,/disableRmBan/);
+  assert.equal(ctx.createMode,'brawl');
+});
+
 test('S1 menus share the same mode order and standard version',()=>{
  for(const screen of ['single','create']){
   const html=flow(screen);
-  assert.deepEqual([...html.matchAll(/<h2>([^<]+)<\/h2>/g)].map(m=>m[1]),['Fieldlark414标准','Fieldlark414传送带','Fieldlark414三人','经典414','经典斗地主','经典掼蛋']);
-  assert.match(html,/四人 \/ 110张 \/ 1\.1/);
+  assert.deepEqual([...html.matchAll(/<h2>([^<]+)<\/h2>/g)].map(m=>m[1]),['Fieldlark414标准','Fieldlark414传送带','Fieldlark414大乱斗','Fieldlark414三人','经典414','经典斗地主','经典掼蛋']);
+  assert.match(html,/四人 \/ 110张 \/ 1\.3/);
  }
 });
 

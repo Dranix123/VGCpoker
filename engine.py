@@ -1,5 +1,6 @@
 """Server-authoritative card rules. Ranks: 3..14(A), 15(2), 16/17(jokers), 18(urgent)."""
 import random
+from math import comb
 import itertools
 import json
 from collections import Counter
@@ -13,6 +14,16 @@ def printed_rank(rank):
     return rank - PLAIN_RANK_OFFSET if rank > PLAIN_RANK_OFFSET else rank
 MODES = {'landlord': 3, 'standard': 4, 'trio': 3, 'basic': 4, 'conveyor': 4, 'guandan': 4}
 PRIORITY_ACTIONS = ('cross', 'hook', 'dot', 'dead', 'dead4')
+
+def anniversary_options(raw):
+    if not isinstance(raw, dict):
+        return False
+    def count(key, limit):
+        value = raw.get(key, 0)
+        return min(limit, max(0, value)) if type(value) is int else 0
+    result = dict(urgent=count('urgent', 7), aces=count('aces', 3),
+                  delta=raw.get('delta') is True, jokers=raw.get('jokers') is True)
+    return result if any(result.values()) else False
 
 def deck(mode, dlc=False):
     copies = 1 if mode in ('landlord', 'basic') else 2
@@ -30,12 +41,15 @@ def deck(mode, dlc=False):
     if mode not in ('landlord', 'basic', 'guandan'):
         for _ in range(1 if mode == 'trio' else 2): add(18, 'U')
     if mode == 'trio': add(17, 'J')
-    if dlc and mode == 'standard':
-        for _ in range(5): add(14, 'S')
-        for _ in range(2):
-            for r in RANKS: add(r, 'T')
-        add(16, 'J'); add(17, 'J')
-        for _ in range(7): add(18, 'U')
+    extras = anniversary_options(dlc)
+    if extras and mode in ('standard', 'conveyor'):
+        for _ in range(extras['aces']): add(14, 'S')
+        if extras['delta']:
+            for _ in range(2):
+                for r in RANKS: add(r, 'T')
+        if extras['jokers']:
+            add(16, 'J'); add(17, 'J')
+        for _ in range(extras['urgent']): add(18, 'U')
     random.SystemRandom().shuffle(cards)
     return cards
 
@@ -303,6 +317,10 @@ class Game:
         self.first = (previous or {}).get('first')
         self.hands = [[] for _ in players]
         self.cards = deck(mode, self.options.get('dlc', False))
+        if mode == 'standard':
+            # Only deck composition is public, never the order of the deal.
+            self.unplayed_faces = Counter(self.memory_face(c) for c in self.cards)
+            self.public_gifts = {}
         self.bottom = self.cards[-3:] if mode == 'landlord' else []
         dealing = self.cards[:-3] if self.bottom else self.cards
         offset = self.first or 0
@@ -608,6 +626,9 @@ class Game:
             self.remove(seat, cards)
             given = next(c for c in cards if c['rank'] != 18)
             self.hands[target].append(given)
+            if self.mode == 'standard':
+                self.public_gifts[given['id']] = (target, self.memory_face(given))
+                self.unplayed_faces[18] -= 1
             given_label = {'S': '黑桃', 'H': '红桃', 'C': '梅花', 'D': '方块', 'T': 'Delta'}.get(given['suit'], '') + LABELS[given['rank']]
             self.announce(self.players[seat]['name'] + '使用急牌向' + self.players[target]['name'] + '赠送【' + given_label + '】；不占出牌次数。')
             self.report(target); self.finish(seat)
@@ -619,6 +640,10 @@ class Game:
         combo, direct = self.validate_play(seat, cards, action, args.get('wildcard'))
         if self.last and self.last.get('direct') and self.last_seat == seat and action == 'play': self.hui_used = False
         self.remove(seat, cards)
+        if self.mode == 'standard':
+            for card in cards:
+                self.public_gifts.pop(card['id'], None)
+                self.unplayed_faces[self.memory_face(card)] -= 1
         self.last = {**combo, 'cards': cards, 'special': action, 'direct': direct}
         self.play_number += 1
         self.last_voice_play = {'kind': combo['kind'], 'ranks': combo['ranks'], 'seat': seat}
@@ -896,6 +921,14 @@ class Game:
                     for w in range(1, len(wild) + 1): sets.append(base[:n] + wild[:w])
         if self.mode not in ('landlord', 'basic') and wild:
             natural = {r: [c for c in group if c not in wild] for r, group in groups.items()}
+            # Spade aces can also fill the 4 side of the pattern.
+            if self.pattern:
+                fours, aces = (natural.get(r, []) for r in self.pattern)
+                for a in range(2, len(aces) + len(wild) + 1):
+                    for n in range(a + 1, len(fours) + len(wild) + 1):
+                        need = max(0, a-len(aces)) + max(0, n-len(fours))
+                        if 0 < need <= len(wild):
+                            sets.append(fours[:n] + aces[:a] + wild[:need])
             for rank, group in natural.items():
                 if rank not in RANKS: continue
                 others = [g for r, g in natural.items() if r != rank and g]
@@ -1002,6 +1035,50 @@ class Game:
                     damage[name] = 4
         return damage
 
+    @staticmethod
+    def memory_face(card):
+        return 'wild' if card['rank']==14 and card['suit']=='S' else card['rank']
+
+    def gift_risks(self, seat, gifts, opponents):
+        # The unknown pool excludes our hand and all publicly located gifts.
+        pool = self.unplayed_faces.copy()
+        pool.subtract(self.memory_face(c) for c in self.hands[seat])
+        known = [Counter() for _ in self.players]
+        for owner, face in self.public_gifts.values():
+            if owner != seat:
+                known[owner][face] += 1
+                pool[face] -= 1
+        pool = +pool
+        total = sum(pool.values())
+        risks = {}
+        for target in opponents:
+            held = known[target]
+            size = len(self.hands[target])
+            slots = min(total, max(0, size-sum(held.values())))
+            ways = comb(total, slots)
+            for face in set(map(self.memory_face,gifts)):
+                if face == 'wild':
+                    risks[target,face] = 45
+                    continue
+                joker = face in (16,17)
+                matches = (16,17) if joker else (face,'wild')
+                seen = sum(held[r] for r in matches)
+                unseen = sum(pool[r] for r in matches)
+                # A second joker makes a rocket. With one or two cards left,
+                # even a pair/triple may let the recipient finish immediately.
+                need = (1 if joker else min(3,size)) - seen
+                chance = 1 if need <= 0 else sum(
+                    comb(unseen,n)*comb(total-unseen,slots-n)
+                    for n in range(need,min(slots,unseen)+1)) / ways
+                risk = 48*chance + 3*seen
+                if self.pattern and face in self.pattern:
+                    body,wing = self.pattern
+                    fours,aces = held[body]+(face==body),held[wing]+(face==wing)
+                    if max(0,3-fours)+max(0,2-aces)<=held['wild']:
+                        risk += 48
+                risks[target,face] = risk
+        return risks
+
     def allied_seats(self, seat, other):
         owners = getattr(self, 'owners', None)
         if owners is not None:
@@ -1051,6 +1128,35 @@ class Game:
         evaluated = [(gain(move), move) for move in moves]
         return [move for score, move in sorted(evaluated, key=lambda item: item[0], reverse=True) if score > 0]
 
+    def tactical_cost(self, seat, move, chosen, left):
+        label = move.get('label') or ''
+        cost = 0
+        if self.mode in ('standard','trio') and any(c['rank']==14 and c['suit']=='S' for c in chosen):
+            if label == '4A4':
+                cost = -17
+            elif label in ('顺子','连对') or '飞机' in label:
+                cost = -7
+            else:
+                cost = 6
+        if (not self.last or self.last_seat == seat or self.allied_seats(seat,self.last_seat)
+                or move['action'] not in ('play','auto') or label not in ('炸弹','王炸','4A4')
+                or len(left) < 5):
+            return cost
+        # Look for a legal bulk lead after the bomb, not just a long hand.
+        shape = self.lead_shape(seat, left)
+        if shape and (shape in ('顺子','连对') or '飞机' in shape):
+            return cost - 26
+        if len(left) < 6:
+            return cost
+        ranks = Counter(c.get('effective', c['rank']) for c in left)
+        for copies, minimum in ((3,2),(2,3),(1,6)):
+            run = 0
+            for rank in range(3,15):
+                run = run + 1 if ranks[rank] >= copies else 0
+                if run >= minimum and run * copies >= len(left) - 3:
+                    return cost - 16
+        return cost
+
     def opening_reserves(self, seat, moves):
         """Ordinary opening leads that retain a ready 4A4 for regaining control."""
         if self.play_number or self.last or self.mode == 'landlord' or self.phase != 'play' or seat != self.turn:
@@ -1077,6 +1183,8 @@ class Game:
     def keeps_urgent_playable(self, seat, move):
         remaining = [c for c in self.hands[seat] if c['id'] not in move.get('ids', [])]
         urgent = sum(c['rank'] == 18 for c in remaining)
+        if self.mode == 'standard' and urgent and len(remaining) == urgent and move['action'] != 'urgent':
+            return False
         return urgent <= 1 or len(remaining) - urgent >= urgent - 1
 
     def landlord_two_play_exit(self, seat, moves, allow_contested=False):
@@ -1213,7 +1321,13 @@ class Game:
         danger = min((len(self.hands[s]) for s in opponents), default=99)
         responding = self.last is not None and self.last_seat != seat
         urgent = [c for c in hand if c['rank'] == 18]
-        # Evaluate every gift using only our cards, public hand counts and team seats.
+        risks = self.gift_risks(seat, [c for c in hand if c['rank']!=18], opponents) if urgent and self.mode=='standard' else {}
+        def gift_cost(move):
+            if move['action'] != 'urgent' or self.mode!='standard': return 0
+            target = move['target']
+            if allied(target): return 10 if len(self.hands[target]) <= 2 else 4
+            card = next(c for c in hand if c['id']==move['ids'][1])
+            return risks[target,self.memory_face(card)]
         if urgent:
             moves = [m for m in moves if m['action'] != 'urgent'] + [
                 {'action': 'urgent', 'ids': [urgent[0]['id'], c['id']], 'target': target, 'power': -1, 'value': 0, 'n': 2}
@@ -1221,8 +1335,9 @@ class Game:
                 for target in range(len(self.players)) if target != seat and target not in self.finished]
         moves = [m for m in moves if self.keeps_urgent_playable(seat, m)]
         if not moves: return {'action': 'pass'}
-        for move in moves:
-            if len(move['ids']) == len(hand): return move
+        exits = [m for m in moves if len(m['ids']) == len(hand)]
+        if exits:
+            return min(exits, key=lambda m: self.tactical_cost(seat,m,hand,[]) + gift_cost(m))
         if not responding or not allied(self.last_seat):
             bomb = self.bomb_only_move(hand, moves)
             if bomb:
@@ -1279,6 +1394,21 @@ class Game:
                 best = min(best, turns + stranded)
             costs[key] = best
             return best
+        if self.mode == 'standard' and urgent:
+            ordinary = [c for c in hand if c['rank'] != 18]
+            normal = [m for m in moves if m['action'] != 'urgent']
+            # Count the ordinary plays saved, excluding the free urgent action itself.
+            forced = len(ordinary) <= len(urgent) or (not responding and not normal)
+            threat = {s for s in opponents if len(self.hands[s]) == danger and danger <= 2}
+            cost = hand_cost(ordinary)
+            loose = {c['id'] for c in ordinary if counts[c['rank']] == 1
+                     and strength(c['rank'], self.main, self.mode) < 15
+                     and not (c['rank'] == 14 and c['suit'] == 'S')
+                     and hand_cost([x for x in ordinary if x != c]) <= cost - .9}
+            moves = normal + [m for m in moves if m['action'] == 'urgent'
+                              and (not threat or m['target'] in threat)
+                              and (forced or threat or m['ids'][1] in loose)]
+            if not moves: return {'action':'pass'}
         def score(move):
             ids = set(move['ids']); chosen = [c for c in hand if c['id'] in ids]
             remaining = [c for c in hand if c['id'] not in ids]
@@ -1291,10 +1421,14 @@ class Game:
                     value += 3 if counts[rank] >= 2 else 0
             controls = sum(strength(c['rank'], self.main, self.mode) >= 15 for c in chosen)
             value += controls * (1 if danger <= 2 else 4)
-            value += sum(c['rank'] == 14 and c['suit'] == 'S' for c in chosen) * 3
+            value += self.tactical_cost(seat, move, chosen, remaining)
             if move['action'] == 'urgent':
                 gift = next(c for c in chosen if c['rank'] != 18)
                 target = move['target']
+                if self.mode == 'standard' and not allied(target):
+                    value += gift_cost(move)
+                    if target in threat:
+                        value -= 14
                 value += 4 if allied(target) else -2
                 if allied(target) and strength(gift['rank'], self.main, self.mode) >= 15: value -= 5
                 if allied(target) and len(self.hands[target]) <= 2: value += 8

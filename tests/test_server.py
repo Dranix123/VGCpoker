@@ -1855,6 +1855,33 @@ class ServerIntegration(unittest.TestCase):
         self.assertIn(card,core.hands[0])
         self.assertEqual(core.resources[0]['money'],0)
 
+    def test_brawl_round_robin_and_start(self):
+        client=self.clients[0]
+        for invalid in (1,5,True):
+            self.assertEqual(self.request(client,'create',{'mode':'brawl','options':{'skillCount':invalid}})[0],400)
+        status,data=self.request(client,'create',{'mode':'brawl','options':{'skillCount':4}})
+        self.assertEqual(status,200,data)
+        self.assertEqual(data['room']['options']['skillCount'],4)
+        for _ in range(3): _,data=self.request(client,'bot',{})
+        first=data['room']['skillFirst']
+        for index,key in enumerate(('balance','mutation','leap','coerce')):
+            for offset in range(4):
+                seat=(first+offset)%4
+                self.assertEqual(data['room']['skillTurn'],seat)
+                body={'botSeat':seat} if seat else {}
+                if index:
+                    self.assertEqual(self.request(client,'skill',dict(body,skill='balance'))[0],400)
+                status,data=self.request(client,'skill',dict(body,skill=key))
+                self.assertEqual(status,200,data)
+            if index<3:self.assertEqual(self.request(client,'start',{})[0],400)
+        self.assertIsNone(data['room']['skillTurn'])
+        status,data=self.request(client,'start',{})
+        self.assertEqual(status,200,data)
+        cv=data['room']['game']['conveyor']
+        self.assertEqual(cv['skillSet'],['balance','mutation','leap','coerce'])
+        self.assertEqual(cv['keep'],max(server.SKILLS[k]['keep'] for k in cv['skillSet']))
+        self.assertEqual(len(data['room']['game']['hand']),max(server.SKILLS[k]['deal'] for k in cv['skillSet']))
+
     def test_conveyor_room_selection_start_and_private_view(self):
         client=self.clients[0]
         status,data=self.request(client,'create',{'mode':'conveyor','single':True,'options':{'skillDlc':[1,2,3,4],'tribute':True,'recycle':False}})

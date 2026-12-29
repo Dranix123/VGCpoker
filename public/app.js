@@ -1,7 +1,7 @@
 'use strict';
 const $ = (s, root = document) => root.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const names = {standard:'Fieldlark414标准',conveyor:'Fieldlark414传送带',trio:'Fieldlark414三人',basic:'经典414',landlord:'经典斗地主',guandan:'经典掼蛋'};
+const names = {standard:'Fieldlark414标准',conveyor:'Fieldlark414传送带',brawl:'Fieldlark414大乱斗',trio:'Fieldlark414三人',basic:'经典414',landlord:'经典斗地主',guandan:'经典掼蛋'};
 const ranks = {3:'3',4:'4',5:'5',6:'6',7:'7',8:'8',9:'9',10:'10',11:'J',12:'Q',13:'K',14:'A',15:'2',16:'小王',17:'大王',18:'急'};
 for(let n=3;n<=15;n++)ranks[n+20]=ranks[n];
 const wildRanks = () => Array.from({length:13},(_,i)=>i+3);
@@ -23,32 +23,6 @@ function observePartyPlay(room){
   if(playNumber<=partyPlayNumber)return;
   partyPlayNumber=playNumber;
   playCosmetic(game.playEffect,$('#view .board')||$('#view .result-stage'));
-}
-function ribbonBurst(board){
-  if(!board)return;
-  partyBurst?.remove();
-  const burst=document.createElement('div'), rect=board.getBoundingClientRect();
-  partyBurst=burst;
-  burst.className='party-burst';
-  burst.setAttribute('aria-hidden','true');
-  Object.assign(burst.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
-  const colors=['#f3ba50','#e96a93','#55c6bf','#a394f5','#ed804e'];
-  const spread=Math.min(rect.width*.42,rect.height*.8,235);
-  for(let i=0;i<24;i++){
-    const piece=document.createElement('i');
-    const angle=i*2*Math.PI/24, distance=spread*(.5+Math.random()*.5);
-    const x=Math.cos(angle)*distance, y=Math.sin(angle)*distance;
-    piece.style.backgroundColor=colors[i%colors.length];
-    burst.append(piece);
-    piece.animate([
-      {transform:'translate(0,0)',opacity:0,offset:0},
-      {opacity:1,offset:.15},
-      {transform:`translate(${x}px,${y}px) rotate(${i*41}deg)`,opacity:.9,offset:.65},
-      {transform:`translate(${x}px,${y+34}px) rotate(${i*52}deg)`,opacity:0,offset:1}
-    ],{duration:680,easing:'cubic-bezier(.15,.72,.36,1)',fill:'both'});
-  }
-  document.body.append(burst);
-  setTimeout(()=>burst.remove(),700);
 }
 const modal = $('#modal');
 function toast(message, duration=3500) { $('#toast').textContent = message; $('#toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('show'), duration); }
@@ -175,6 +149,7 @@ function render() {
     if(lastRotation!==id)toast('急牌轮换：你拿到了'+rotation.source+'的手牌');
     lastRotation=id;
   }
+  if(g?.conveyor?.skillSet?.length>1)applyBrawlFocus(r,g.conveyor);
   const roomKey=live?{...r,audioWaiting:undefined,audioEvent:undefined,game:{
     ...g,autoPassSeconds:undefined,priorityClock:g.priorityClock&&{mine:g.priorityClock.mine}
   }}:r;
@@ -246,7 +221,7 @@ function render() {
 
 }
 function titleBadge(title){return `<strong class="title-badge">${esc(title)}</strong>`;}
-const shopArt={'冰晶飘雪':'❄','流萤夜光':'●','紫电穿云':'ϟ','彩带':'🎊','星芒绽放':'✦','碧波涟漪':'◎','红枫飞舞':'🍁','银笔高手':'♠','黑金大师':'♣','牌桌宗师':'♦','无冕传奇':'♛'};
+const shopArt={'鎏金烟火':'✺','星河流陨':'☄','樱吹雪':'❀','极光之幕':'≋','冰晶飘雪':'❄','流萤夜光':'●','紫电穿云':'ϟ','彩带':'🎊','星芒绽放':'✦','碧波涟漪':'◎','红枫飞舞':'🍁','银笔高手':'♠','黑金大师':'♣','牌桌宗师':'♦','无冕传奇':'♛'};
 function shopScreen(equipment=false){
  const u=state.user;
  if(!u)return lobby();
@@ -267,7 +242,7 @@ function shopScreen(equipment=false){
    return `<article class="shop-item" data-state="${equipment?(active?'equipped':owned?'owned':'locked'):'store'}" data-group="${group}" data-item="${esc(name)}">
     <div class="shop-art" aria-hidden="true">${shopArt[name]||'✧'}</div>
     <strong>${esc(name)}</strong><small>${esc(status)}</small>
-    <div>${fx?'<button class="text-button" data-action="preview-shop">预览</button>':''}
+    <div>${fx?'<button class="text-button" data-action="preview-shop">全屏预览</button>':''}
     ${action?`<button class="secondary" data-action="shop-item" data-operation="${action}" ${short?'disabled':''}>${equipment?(active?'卸下':'装备'):short?'积分不足':'购买'}</button>`:''}</div>
    </article>`;
   }).join('')||'<p>暂无出牌特效，可前往商城预览。</p>'}</div></section>`;
@@ -278,36 +253,151 @@ function shopScreen(equipment=false){
 }
 function playCosmetic(name,target){
  if(!target||!name||document.hidden||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
- if(name==='彩带')return ribbonBurst(target);
- const box=target.getBoundingClientRect(),layer=document.createElement('div');
- layer.className='shop-fx';layer.setAttribute('aria-hidden','true');
- Object.assign(layer.style,{left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px'});
- document.body.append(layer);
- const wave=name==='碧波涟漪',leaf=name==='红枫飞舞',n=wave?3:leaf?13:18;
- const radius=Math.min(box.width*.43,box.height*.45,190);
- for(let i=0;i<n;i++){
-  const el=document.createElement('i'),a=i*2*Math.PI/n;
-  layer.append(el);
-  const size=wave?radius*.45:Math.min(24,radius*.35)*(1+i%3*.18);
-  el.style.fontSize=size+'px';
-  if(wave)Object.assign(el.style,{width:size+'px',height:size+'px',border:'2px solid #72efff',borderRadius:'50%',boxShadow:'0 0 9px #00c9ed,inset 0 0 8px #00c9ed'});
-  else el.textContent=shopArt[name];
-  if(['冰晶飘雪','流萤夜光','紫电穿云'].includes(name)){
-   const x=radius*Math.cos(a),y=radius*Math.sin(a);
-   const snow=name==='冰晶飘雪',fire=name==='流萤夜光';
-   el.style.color=snow?'#bdeeff':fire?'#dcff77':'#cd97ff';
-   el.style.textShadow='0 0 9px currentColor,0 0 18px currentColor';
-   const path=snow?[[x,-radius,0],[x+18,0,120],[x,radius,230]]:fire?[[x,y,.1],[x*.65,y-22,.38],[x+12,y-60,.08]]:[[0,0,.2],[x*.6,y*.6,1.6],[x,y,.6]];
-   el.animate(path.map(([dx,dy,v],j)=>({transform:`translate(${dx}px,${dy}px) ${snow?'rotate('+v+'deg)':'scale('+v+')'}`,opacity:j===1?1:0})),{duration:snow?1040:fire?850:360,delay:i*(snow?16:28)});
-   continue;
-  }
-  const start=leaf?`translate(${radius*Math.cos(a)}px,${-radius}px) rotate(${i*30}deg)`:'scale(.1)';
-  const end=wave?'scale(4)':leaf?`translate(${radius*(Math.cos(a)+.35)}px,${radius}px) rotate(${i*30+240}deg)`:`translate(${radius*Math.cos(a)}px,${radius*Math.sin(a)}px) rotate(90deg) scale(.45)`;
-  el.animate([{transform:start,opacity:0},{opacity:1,offset:.2},{opacity:1,offset:.6},{transform:end,opacity:0}],{duration:leaf?1100:750,delay:wave?i*145:i*12,easing:leaf?'ease-in-out':'ease-out'});
+ partyBurst?.remove();
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ partyBurst=canvas;
+ canvas.className='play-fx';
+ canvas.setAttribute('aria-hidden','true');
+ const w=innerWidth,h=innerHeight,d=Math.hypot(w,h),tau=2*Math.PI;
+ const scale=Math.min(devicePixelRatio||1,1.25,Math.sqrt(1200000/(w*h)));
+ canvas.width=Math.ceil(w*scale);canvas.height=Math.ceil(h*scale);
+ ctx.scale(scale,scale);ctx.lineCap='round';
+ document.body.append(canvas);
+ const rnd=Math.random, size=Math.min(1.25,Math.max(.72,d/1500));
+ const seeds=Array.from({length:w<650?40:72},(_,i)=>({x:rnd(),y:rnd(),a:i*2.39996,r:.5+rnd()*.5,delay:rnd()*.2}));
+ const colors=['#ffba3a','#ff5687','#32dfce','#a390ff','#ff7741','#77bdff'];
+ function line(x,y,u,v,color,width){
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();
  }
- setTimeout(()=>layer.remove(),1400);
+ // Cache small textures across plays, never a full screen bitmap.
+ const textures=playCosmetic.textures??=new Map();
+ function texture(key,width,height,paint){
+  if(!textures.has(key)){
+   const image=document.createElement('canvas');
+   image.width=width;image.height=height;
+   paint(image.getContext('2d'));
+   textures.set(key,image);
+  }
+  return textures.get(key);
+ }
+ function glow(x,y,r,color){
+  const image=texture(color,64,64,c=>{
+   const g=c.createRadialGradient(32,32,0,32,32,32);
+   g.addColorStop(0,'#ffffff');g.addColorStop(.18,color);g.addColorStop(1,color+'00');
+   c.fillStyle=g;c.fillRect(0,0,64,64);
+  });
+  ctx.drawImage(image,x-r,y-r,2*r,2*r);
+ }
+ const aurora=name==='极光之幕'?['#17edb6','#4594ff','#be72ff'].map((rgb,i)=>
+  texture('sky'+i,768,160,c=>{
+   const g=c.createLinearGradient(0,0,0,160);
+   g.addColorStop(0,rgb+'00');g.addColorStop(.55,rgb);g.addColorStop(1,rgb+'00');
+   c.fillStyle=g;
+   for(let x=0;x<768;x++){
+    const a=tau*x/384;
+    const y=87+38*Math.sin(a+i*.9)+21*Math.cos(2*a+i);
+    c.globalAlpha=.12+.14*Math.sin(9*a)**4;
+    c.fillRect(x,0,1,y);
+    c.globalAlpha=.55;c.fillRect(x,y,1,1);
+   }
+  })):null;
+ let previous=0,slow=0,limit=seeds.length;
+ const start=performance.now(), duration=name==='紫电穿云'?740:name==='极光之幕'?2100:1650;
+ function frame(now){
+  if(!canvas.isConnected)return;
+  const t=Math.max(0,(now-start)/duration);
+  if(t>=1||document.hidden){canvas.remove();if(partyBurst===canvas)partyBurst=null;return;}
+  ctx.clearRect(0,0,w,h);
+  const fade=Math.min(1,t*7,(1-t)*4);
+  if(previous && now-previous>23)slow++;
+  else slow=Math.max(0,slow-1);
+  previous=now;
+  if(slow>=3 && limit>24){limit=Math.max(24,Math.floor(limit*.72));slow=0;}
+  if(aurora){
+   ctx.globalAlpha=fade;
+   for(let i=0;i<3;i++){
+    const x=(i===1?1-t:t)*(245+i*48);
+    ctx.drawImage(aurora[i],x,0,384,160,0,0,w,h*(.54+.04*Math.sin(t*tau+i)));
+   }
+   ctx.globalAlpha=1;
+  }
+  if(name==='碧波涟漪'){
+   for(let i=0;i<5;i++){
+    const p=(t-i*.075)/.7;if(p<0||p>1)continue;
+    ctx.globalAlpha=fade*(1-p);ctx.beginPath();ctx.arc(w/2,h/2,d*.52*p,0,tau);
+    for(const [color,width] of [['#13bde448',16],['#53ebff',4],['#edffff',1.5]]){
+     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+    }
+   }
+  }
+  if(name==='紫电穿云'){
+   for(let k=0;k<4;k++){
+    const p=t-k*.085;if(p<0)continue;
+    let x=w*(k%2? 0.95:.05),y=k<2?0:h;
+    ctx.globalAlpha=fade*Math.max(0,1-p);
+    ctx.beginPath();ctx.moveTo(x,y);
+    for(let j=1;j<=30&&j<=p*145;j++){
+     const s=seeds[k*6+j%20],u=j/30;
+     if(j%4===0){ctx.lineTo(x+90*(s.r-.75),y+110*(s.y-.5));ctx.moveTo(x,y);}
+     x=w*((k%2?.95:.05)*(1-u)+.5*u)+36*(s.x-.5);
+     y=h*((k<2?0:1)*(1-u)+.5*u)+44*(s.y-.5);
+     ctx.lineTo(x,y);
+    }
+    for(const [color,width] of [['#903aff44',16],['#ba84ff',5],['#fffaff',1.6]]){
+     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+    }
+   }
+   ctx.globalAlpha=fade*.55;glow(w/2,h/2,110*size,'#ae6bff');
+  }else seeds.forEach(({x,y,a,r,delay},i)=>{
+   if(i>=limit)return;
+   const p=(t-delay)/.8;if(p<=0||p>=1)return;
+   const ease=1-(1-p)**3;
+   ctx.save();ctx.globalAlpha=fade*Math.min(1,p*9,(1-p)*5);
+   if(name==='鎏金烟火'||name==='星芒绽放'){
+    const gold=name==='鎏金烟火',k=i%3;
+    const cx=gold?[.18,.8,.47][k]*w:w/2,cy=gold?[.36,.29,.62][k]*h:h/2;
+    const dx=Math.cos(a)*r*(gold? 0.23:.61)*d,dy=Math.sin(a)*r*(gold? 0.23:.61)*d;
+    const X=cx+dx*ease,Y=cy+dy*ease+(gold?120*p*p:0);
+    line(X,Y,X-dx*.12*(1-p),Y-dy*.12*(1-p),'#ffb638bb',2*size);
+    glow(X,Y,(gold?7:12)*size,'#ffd15a');
+    if(!gold){line(X-9,Y,X+9,Y,'#fff5ba',1);line(X,Y-12,X,Y+12,'#fff5ba',1);}
+   }else if(name==='星河流陨'){
+    const X=x*(w+h*.6)-p*h*.72,Y=(p*1.5-.25+y*.25)*h;
+    const meteor=texture('meteor',116,226,c=>{
+     const tail=c.createLinearGradient(3,223,113,3);
+     tail.addColorStop(0,'#bbfaff');tail.addColorStop(1,'#525bff00');
+     c.strokeStyle=tail;c.lineWidth=2;c.beginPath();c.moveTo(3,223);c.lineTo(113,3);c.stroke();
+    });
+    ctx.drawImage(meteor,X-3*r,Y-223*r,116*r,226*r);glow(X,Y,7*r,'#6dcaff');
+   }else if(name==='流萤夜光'||name==='极光之幕'||name==='碧波涟漪'){
+    const fire=name==='流萤夜光';
+    ctx.globalAlpha*=.6+.4*Math.sin(a+10*p);
+    glow(x*w+24*Math.sin(a+p*6),y*h+(fire?80:14)*(.5-p),fire?14*r:5*r,fire?'#caff5b':'#81eaff');
+   }else{
+    const ribbon=name==='彩带',snow=name==='冰晶飘雪',petal=name==='樱吹雪';
+    const X=ribbon?w*(i%2?1-.68*r*p:.68*r*p):w*x+55*Math.sin(a+5*p);
+    const Y=ribbon?h*(.93-3.7*r*p+3*p*p):h*(1.35*p-.3+y*.25);
+    ctx.translate(X,Y);ctx.rotate(a+p*(snow?3:8));ctx.scale(size*r,size*r);
+    if(ribbon){ctx.fillStyle=colors[i%colors.length];ctx.fillRect(-4,-10,8,20*Math.cos(a+10*p));}
+    else if(petal){
+     ctx.fillStyle=i%2?'#ff95bb':'#ffcedf';ctx.scale(Math.cos(a+p*5),1);
+     ctx.beginPath();ctx.moveTo(0,12);ctx.bezierCurveTo(-18,-2,-7,-17,0,-9);ctx.bezierCurveTo(7,-17,18,-2,0,12);ctx.fill();
+     line(0,10,0,1,'#eb608c',1);
+    }else{
+     const icon=texture(name,64,64,c=>{
+      c.font='50px serif';c.fillStyle='#97e4ff';c.fillText(snow?'❄':'🍁',5,50);
+     });
+     ctx.drawImage(icon,-16,-16,32,32);
+    }
+   }
+   ctx.restore();
+  });
+  requestAnimationFrame(frame);
+ }
+ requestAnimationFrame(frame);
 }
-const eventModes={standard110:'标准 110 张',standard150:'标准 150 张（DLC）',conveyor:'传送带',trio:'三人版',basic:'经典414',landlord:'经典斗地主',guandan:'经典掼蛋'};
+const eventModes={standard110:'标准 110 张',standard150:'标准（自选 DLC）',conveyor:'传送带',trio:'三人版',basic:'经典414',landlord:'经典斗地主',guandan:'经典掼蛋'};
 function rewardEditor(kind){
  const points=kind==='points',fx=kind==='effects';
  const choices=fx?Object.keys(state.features.shop.effects):state.user.titleCatalog||[];
@@ -399,7 +489,7 @@ function dailyCheckinButton(){
 }
 function flowScreen(){
  const single=screen==='single';
- return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.1','4A'],['conveyor','四人 / 个人 / 技能','↻'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠'],['guandan','四人 / 108 张 / 对座组队','♥']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
+ return `<div class="flow-heading"><button class="menu-back" data-action="home">← 返回主菜单</button><h1>${single?'单人模式':'多人游戏'}</h1></div><div class="mode-layout"><section class="mode-grid">${[['standard','四人 / 110张 / 1.3','4A'],['conveyor','四人 / 个人 / 技能','↻'],['brawl','四人 / 每人 2–4 个技能','✦'],['trio','三人 / 86 张','♧'],['basic','四人 / 54 张','4'],['landlord','三人 / 54 张','♠'],['guandan','四人 / 108 张 / 对座组队','♥']].map(([m,n,mark])=>`<section class="mode-choice"><button class="mode-card" data-action="choose-mode" data-mode="${m}"><span class="mode-symbol">${mark}</span><h2>${names[m]}</h2><div class="mode-foot"><small>${n}</small><span>选择 →</span></div></button>${single?'':`<button class="secondary match-button" data-action="match" data-mode="${m}" ${!(state.matchCounts?.[m])?'disabled':''}>匹配 · ${state.matchCounts?.[m]||0} 个房间</button>`}</section>`).join('')}</section><aside class="flow-aside">${single?`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button></form><div class="divider"></div><button class="text-button" data-action="settings-api">模型 API 设置 ↗</button><p>单人模式不计积分。</p></div>`:`<div class="side-panel"><h3>加入房间</h3><form id="join-form"><input id="join-code" class="join-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="— — —" aria-label="六位房间号" autocomplete="off"><button class="secondary full" type="submit">加入房间 →</button><button class="secondary full" type="button" data-action="watch">观战 →</button></form><div class="divider"></div><p>仅全真人对局计分。</p></div>`}</aside></div>`;
 }
 function settingsScreen(){
  const u=state.user, pref=state.preferences||{};
@@ -455,13 +545,13 @@ function roomHeading(r,playing=false,history=''){
   const action=r.finishedWatch?'resume-finished':active&&!r.spectator?'resign':'leave';
   const short=r.spectator?'退出':active?'结束':'离开';
   const label=r.spectator?'退出观战':active?(r.single?'结束本局':'返回大厅'):'离开房间';
-  return `<div class="room-heading"><div><h1>${esc(names[r.mode])}<span class="muted"> · ${r.spectator?'观战':playing?'对局':'准备室'}${lengthLabel}</span></h1>${mainBadge}</div><div class="room-heading-actions">${history}${r.finishedWatch?'<button class="secondary" data-action="chat-menu">发言</button>':''}<button class="room-number" data-action="copy"><small>房间号</small>${r.code} <small>⧉</small></button><button class="secondary room-exit" data-short-label="${short}" data-action="${action}">${label} ↗</button>${active&&!r.spectator&&r.canLeave?'<button class="text-button" data-action="leave">离开房间 ↗</button>':''}</div></div>`;
+  return `<div class="room-heading"><div><h1>${esc(names[r.options?.skillCount?'brawl':r.mode])}<span class="muted"> · ${r.spectator?'观战':playing?'对局':'准备室'}${lengthLabel}</span></h1>${mainBadge}</div><div class="room-heading-actions">${history}${r.finishedWatch?'<button class="secondary" data-action="chat-menu">发言</button>':''}<button class="room-number" data-action="copy"><small>房间号</small>${r.code} <small>⧉</small></button><button class="secondary room-exit" data-short-label="${short}" data-action="${action}">${label} ↗</button>${active&&!r.spectator&&r.canLeave?'<button class="text-button" data-action="leave">离开房间 ↗</button>':''}</div></div>`;
 }
 function waiting(r) {
   if(r.mode==='conveyor')return conveyorWaiting(r);
   if(r.spectator)return roomHeading(r)+`<div class="prep-room">${preparationSeats(r)}<p>等待房主开始</p></div>`;
   const host=r.host===state.user.id;
-  const rules={guandan:'四人 · 108 张 · 从 2 打到 A',landlord:'三人 · 54 张 · 叫分抢地主',trio:'三人 · 86 张 · 个人争先',basic:'四人 · 54 张 · 对座组队',standard:'四人 · '+(r.options.dlc?'150':'110')+' 张 · 对座组队'};
+  const rules={guandan:'四人 · 108 张 · 从 2 打到 A',landlord:'三人 · 54 张 · 叫分抢地主',trio:'三人 · 86 张 · 个人争先',basic:'四人 · 54 张 · 对座组队',standard:'四人 · '+anniversarySize(r.options.dlc)+' 张 · 对座组队'};
   return roomHeading(r)+`<div class="prep-room">${preparationSeats(r)}<div class="prep-controls"><p>${rules[r.mode]} · ${r.rated?'计入积分':'练习对局'}</p><button class="primary" data-action="start" ${!host||r.players.length!==r.capacity?'disabled':''}>${host?'开始对局 →':'等待房主开始'}</button><button class="text-button" data-action="rules">本桌玩法</button></div></div>`;
 
 }
@@ -566,7 +656,7 @@ function preparationSeats(r){
   const seats=Array.from({length:capacity},(_,i)=>{
     const p=r.players[i], side=positions[(i-(r.seat??0)+capacity)%capacity];
     const skill=r.mode==='conveyor'&&(p?.skill||p?.botSkill);
-    const detail=skill?conveyorSkill(skill)?.name:r.skillTurn===i?'选技中':p?.bot&&r.mode==='conveyor'?'等待选技':p?.bot?(p.model?'模型 AI':'规则 AI'):p?.id===r.host?'房主':p?.connected?'已落座':'暂时离线';
+    const detail=p?.skillSet?.length?p.skillSet.map(k=>conveyorSkill(k)?.name).join(' · '):skill?conveyorSkill(skill)?.name:r.skillTurn===i?'选技中':p?.bot&&r.mode==='conveyor'?'等待选技':p?.bot?(p.model?'模型 AI':'规则 AI'):p?.id===r.host?'房主':p?.connected?'已落座':'暂时离线';
     if(!p&&host)return `<button class="prep-seat ${side} vacant" data-action="invite-ai"><span class="avatar">＋</span><strong>邀请 AI</strong></button>`;
     return `<div class="prep-seat ${side}${p?'':' vacant'}">${p?playerAvatar(p,i):'<span class="avatar">＋</span><strong>空座位</strong>'}${p&&r.mode!=='landlord'?'<small class="prep-grade">等级 '+ranks[r.seatGrades?.[i]??3]+'</small>':''}<small>${p?esc(detail):'等待加入'}</small>${host&&p?.bot?`<button class="seat-remove" data-action="remove" data-seat="${i}" aria-label="移除${esc(p.name)}">×</button>`:''}</div>`;
   }).join('');
@@ -670,11 +760,30 @@ function showAuth(tab='login') {
 }
 function showCreate(mode='landlord') {
   createMode=mode;
+  const brawl=mode==='brawl';
+  if(brawl)mode='conveyor';
   const single=screen==='single',capacity=mode==='landlord'||mode==='trio'?3:4,pref=state.preferences||{};
   const advanced=['standard','trio','conveyor'].includes(mode);
-  const lengthField=mode==='guandan'?'<p class="form-note">对座组队，每人 27 张。从 2 打到 A，红桃级牌自动配牌，次副起进贡。三次冲 A 未过退回 2。</p>':mode==='standard'?`<label>对局长度<select name="matchPoint"><option value="6">东风 · 6 赛点</option><option value="9">半庄 · 9 赛点</option><option value="14" selected>全庄 · A 赛点</option></select></label><p class="form-note">升级最多到赛点。已到赛点的队伍再次获胜，双方重回等级 3。</p>`:'';
-  const options=`${mode==='conveyor'?conveyorCreateOptions():''}${advanced?'<label class="checkbox"><input type="checkbox" name="disableAdvancedHui">不启用回进阶版</label><label class="checkbox"><input type="checkbox" name="disableAdvancedDead">不启用死压进阶版</label>':''}${['basic','standard'].includes(mode)?'<label class="checkbox"><input type="checkbox" name="tribute">启用进贡</label>':''}${mode==='standard'?'<label class="checkbox"><input type="checkbox" name="dlc">Fieldlark 三周年 DLC（额外 40 张）</label>':''}`;
-  showModal('create',`<h2 class="modal-title">${esc(names[mode])}</h2><form class="form" id="create-form">${lengthField}<fieldset class="ai-invitation"><legend>${single?'AI 对手':'邀请 AI'}</legend>${single?`<p class="form-note">${capacity-1} 位 AI</p>`:`<label>邀请人数<select name="botCount">${Array.from({length:capacity},(_,n)=>`<option value="${n}">${n===0?'不邀请':n+' 位 AI'}</option>`).join('')}</select></label>`}<label data-ai-type ${single?'':'hidden'}>AI 类型<select name="aiType"><option value="rules">规则 AI</option><option value="model" ${pref.configured?'':'disabled'}>模型 AI ${pref.configured?'· '+esc(pref.model):'· 需配置 API'}</option></select></label></fieldset>${!single?'<fieldset class="room-access"><legend>房间权限</legend><label>加入方式<select name="joinPolicy"><option value="match" selected>允许匹配加入</option><option value="code">仅房间号加入</option></select></label><label class="checkbox"><input type="checkbox" name="disableSpectators">不允许观战</label></fieldset>':''}${options?`<details class="room-options"><summary>规则选项${advanced?' · 默认开启进阶规则':''}</summary><div>${options}</div></details>`:''}<div class="create-submit"><p class="form-note">${single?'单人模式不计积分。':'全真人对局计分，含 AI 对局不计分。'}</p><p class="form-error" role="alert"></p><button class="primary full" type="submit">${single?'开始单人游戏':'创建房间'} →</button></div></form>`);
+  const lengthField=brawl?'<label>每人技能数<select name="skillCount"><option value="2">2 个</option><option value="3">3 个</option><option value="4">4 个</option></select></label><p class="form-note">每轮每人选一个技能，自己不能重复选。开局发牌数、保留数分别取最大值。抽牌方式冲突时，先选的技能优先。</p>':mode==='guandan'?'<p class="form-note">对座组队，每人 27 张。从 2 打到 A，红桃级牌自动配牌，次副起进贡。三次冲 A 未过退回 2。</p>':mode==='standard'?`<label>对局长度<select name="matchPoint"><option value="6">东风 · 6 赛点</option><option value="9">半庄 · 9 赛点</option><option value="14" selected>全庄 · A 赛点</option></select></label><p class="form-note">升级最多到赛点。已到赛点的队伍再次获胜，双方重回等级 3。</p>`:'';
+  const options=`${mode==='conveyor'?conveyorCreateOptions():''}${advanced?'<label class="checkbox"><input type="checkbox" name="disableAdvancedHui">不启用回进阶版</label><label class="checkbox"><input type="checkbox" name="disableAdvancedDead">不启用死压进阶版</label>':''}${['basic','standard'].includes(mode)?'<label class="checkbox"><input type="checkbox" name="tribute">启用进贡</label>':''}${['standard','conveyor'].includes(mode)?anniversaryOptions():''}`;
+  showModal('create',`<h2 class="modal-title">${esc(names[createMode])}</h2><form class="form" id="create-form">${lengthField}<fieldset class="ai-invitation"><legend>${single?'AI 对手':'邀请 AI'}</legend>${single?`<p class="form-note">${capacity-1} 位 AI</p>`:`<label>邀请人数<select name="botCount">${Array.from({length:capacity},(_,n)=>`<option value="${n}">${n===0?'不邀请':n+' 位 AI'}</option>`).join('')}</select></label>`}<label data-ai-type ${single?'':'hidden'}>AI 类型<select name="aiType"><option value="rules">规则 AI</option><option value="model" ${pref.configured?'':'disabled'}>模型 AI ${pref.configured?'· '+esc(pref.model):'· 需配置 API'}</option></select></label></fieldset>${!single?'<fieldset class="room-access"><legend>房间权限</legend><label>加入方式<select name="joinPolicy"><option value="match" selected>允许匹配加入</option><option value="code">仅房间号加入</option></select></label><label class="checkbox"><input type="checkbox" name="disableSpectators">不允许观战</label></fieldset>':''}${options?`<details class="room-options"><summary>规则选项${advanced?' · 默认开启进阶规则':''}</summary><div>${options}</div></details>`:''}<div class="create-submit"><p class="form-note">${single?'单人模式不计积分。':'全真人对局计分，含 AI 对局不计分。'}</p><p class="form-error" role="alert"></p><button class="primary full" type="submit">${single?'开始单人游戏':'创建房间'} →</button></div></form>`);
+}
+
+function anniversarySize(d){
+ return 110+(d?.urgent||0)+(d?.aces||0)+(d?.delta?26:0)+(d?.jokers?2:0);
+}
+function anniversaryValues(form){
+ const e=form.elements;
+ return e.extraUrgent?{urgent:Number(e.extraUrgent.value),aces:Number(e.extraAces.value),delta:e.extraDelta.checked,jokers:e.extraJokers.checked}:false;
+}
+function anniversaryOptions(){
+ const counts=n=>Array.from({length:n+1},(_,i)=>`<option value="${i}">${i} 张</option>`).join('');
+ return `<details class="room-options"><summary>Fieldlark三周年DLC</summary><div>
+ <label>额外加入急牌（最多 7 张）<select name="extraUrgent">${counts(7)}</select></label>
+ <label>额外加入黑桃 A（最多 3 张）<select name="extraAces">${counts(3)}</select></label>
+ <label class="checkbox"><input type="checkbox" name="extraDelta">加入 Δ 花色（A 至 K 各两张，共 26 张）</label>
+ <label class="checkbox"><input type="checkbox" name="extraJokers">加入额外王牌（大王、小王各一张）</label>
+ </div></details>`;
 }
 
 function avatarHTML(u){
@@ -758,12 +867,13 @@ function showRules(){
 }
 function ruleText(type){
  $$('.switch-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.action==='rules-'+type));
- $('#rule-text').innerHTML=type==='classic'?`<h3>三人 · 一副牌</h3><p>每人 17 张，余下 3 张归地主。顺时针轮流叫 1–3 分，只能叫更高的分；叫 3 分立即成为地主。全部不叫时，本实现将最后叫分玩家设为 1 分地主。</p><h3>常见牌型</h3><p>单张、对子、三张、三带一、三带一对、顺子（至少 5 张，不含 2 和王）、连对（至少 3 对）、飞机及带单/带对、四带二、四带两对。飞机的翅膀不能包含机身点数；单翼允许同点。</p><p>相同牌型、相同张数比大小。四张同点炸弹压普通牌；一小王加一大王为最大王炸。点数 3 最小，2 大于 A，大王最大。</p><h3>胜负与积分</h3><p>地主先出完则地主胜，任一农民先出完则两位农民胜。全真人牌桌胜方每人 +24，负方每人 −24，最低 0；有 AI 不结算积分。</p>`:`<h3>标准版与变体</h3><p>标准版四人 110 张：两副牌和两张急牌。对座组队，主牌初始为 3，点数大于 2、小于小王。主牌可按原点数组成顺子、连对和飞机；2 和王不参与连续牌型。</p><p>三人 86 张：去掉两副牌的黑桃 3–K、两张小王和一张急牌，加入一张大王；每人独立争先。基础版四人 54 张：一副牌，三张起炸，顺子至少三张、连对至少两对，不允许任何带牌组合，仅额外支持勾、叉、4A4，同样亮黑桃 3 定先手，不使用升变。</p><p>Fieldlark DLC 额外加入黑桃 A ×5、Delta A ×2、Delta 2–K 各2张、大小王各1张、急牌×7，共额外40张。可在创建标准房间时选择。</p><h3>开局</h3><p>可展示至少六张原生同点牌进行升变，多人升变取自然点数最大的牌为主。全桌共用 10 秒亮牌和升变，倒计时结束自动继续。多人亮黑桃 3 时用猜拳决定先手，每轮共用 10 秒，可同时出拳。无人亮牌时随机选先手。下一局由上一局最先出完者先发牌、先出牌。正常出牌按顺时针轮转。</p><h3>带牌</h3><p>标准版与三人版：N 张同点牌可带 1 至 N−2 个单位（N 至少为 3）。单位按单牌或对子计数。同点对子可以重复携带，大小王也可配对。首出时飞机优先，例如 55556666 算四张飞机。扣除飞机主体后，多出的同点牌也可作单牌或组成对子带出。其余带牌能全部配对就优先按对子计算，例如 6666AA 为四带一对，6666667777 为六带两对。单牌附件按实际张数计算，允许混合单牌、对子及更多同点牌。例如五带三可带一单加一对，六带四可带两单加一对或一单加三张同点牌；全部对子也可按张数跟单牌附件。附件不能与主组同点。连续两组及以上同样张数的主体也可组成飞机：每组四张可带一或两个单位，每组五张可带一至三个单位，以此类推；各组带牌单位数及类型一致。相同主组张数、附件单位数与单位类型才可比大小。基础版不允许带牌。</p><h3>特殊出牌</h3><p>大小王可压普通点，不能参与其他特殊管牌。</p><table><tr><th>出法</th><th>条件与效果</th></tr><tr><td>叉</td><td>两张同点，管同点单张；叉后只能勾，无人勾则叉牌者继续出牌。</td></tr><tr><td>勾</td><td>一张同点，管叉出的两张牌；勾后可用同点对子再叉，再用同点单牌勾；无人再叉则勾牌者自由出牌。</td></tr><tr><td>点</td><td>一张同点，管非勾叉对子。</td></tr><tr><td>死点</td><td>用同点单张点对 2 或对主牌，取得自由牌权。传送带中，死点者先抽牌，其余玩家自动不出并抽牌，然后由死点者领出。</td></tr><tr><td>压</td><td>普通点之后按出牌顺序响应。轮到自己时，可用一张大王、小王、2 或主牌压点，取得自由牌权。</td></tr><tr><td>死压</td><td>三张同点，管非勾叉对子，直接获牌权。进阶版可用四张同点截获死压牌权。</td></tr><tr><td>回</td><td>同花色单牌管小于 2 的非特殊单牌，每轮一次。进阶版要求相同牌型、张数，主体各点数组的花色构成逐组相同，带牌附件任意；不比较点数。2 和主牌不能作为双方主体。附件仍须符合带牌规则，且不能包含王。</td></tr><tr><td>黑桃 A</td><td>可以作为普通 A 单出；组合中可代替 3 到 2 的普通牌，不能代替王或急牌。可自动配牌或手动指定替代点数和花色。</td></tr><tr><td>急牌</td><td>选一张急牌和一张非急牌，在正式出牌阶段随时赠给任一仍在场的其他玩家，公开显示赠送牌的花色与点数；急牌弃掉，不占出牌次数，可继续正常出牌或使用急牌。仅剩一张急牌自动末名。</td></tr></table><h3>炸弹与 4A4A4</h3><p>四炸 &lt; 双王 &lt; 五炸 &lt; 六炸 &lt; 三王 &lt; 七炸 &lt; 八炸 &lt; 四王 &lt; 九炸 &lt; 十炸 &lt; 基础 4A4A4 &lt; 更大 4A4A4。炸弹可以管普通牌；叉只能用勾管，勾可以再叉再勾。更多同点炸弹继续按张数排列。</p><p>标准 4A4A4 至少三张 4 和两张 A，4 的数量必须多于 A；等级只计算能配齐的组合：至少三张 4、两张 A，使用全部 A 和比 A 多一张的 4 计级；额外的 4 可以一起出，但不升级，例如 44444AA 与 444AA 同级。基础版最低两张 4 和一张 A。</p><h3>优先管牌</h3><p>叉、勾、点、死压可在优先窗口直接响应。联机限时十秒；窗口结束后，只能按当前桌面继续出牌。</p><h3>进贡</h3><p>创建房间时可勾选启用，默认关闭。启用后，下一局发牌后，被抓住的玩家交出最大普通牌（急牌不参与）。抓一人时首位出完者收贡；抓两人时胜方对家各选一张贡牌。收贡者分别还任意一张手牌给对应进贡者，完成后才能开局。</p><h3>胜负、主牌与爆牌</h3><p>其他在场玩家都不出时，牌权持有者可任意领出合法牌型。四人局已出完者的最后一手无人管牌时，牌权交给其仍在场的对家。四人局首位出完者所在队获胜，其对家出完后剩 1 人升 1 级、剩 2 人升 2 级、无人剩余不升级；败队不升级。两队各自从 3 升至 A，超过 A 停在 A；已达 A 的队伍再次升级时本轮结束，下一轮两队归零、主牌回 3 并重新亮黑桃 3。轮内后续对局不再亮黑桃 3，下一局使用胜队的主牌。三人各自累计等级，第一位出完者获胜并升两级，第二位出完者升一级。升级最多到 A，任一已达 A 的玩家再次升级时，本局结算后全员回到 3。下一局使用第一名的主牌。</p><p>每人每局首次降至 10 张及以下时公布剩余张数，此后不再重复爆牌。“分”玩法停用。真人 4A4A4 胜方 +20、负方 −20，有 AI 不结算积分。多人对局返回大厅后由规则 AI 托管座位，对局继续；单人模式可随时结束本局。</p><h3>称号</h3><p>所有玩家均可选择墨线新秀。默认不佩戴，可在装备页面选择已获得的称号。</p>`;
+ $('#rule-text').innerHTML=type==='classic'?`<h3>三人 · 一副牌</h3><p>每人 17 张，余下 3 张归地主。顺时针轮流叫 1–3 分，只能叫更高的分；叫 3 分立即成为地主。全部不叫时，本实现将最后叫分玩家设为 1 分地主。</p><h3>常见牌型</h3><p>单张、对子、三张、三带一、三带一对、顺子（至少 5 张，不含 2 和王）、连对（至少 3 对）、飞机及带单/带对、四带二、四带两对。飞机的翅膀不能包含机身点数；单翼允许同点。</p><p>相同牌型、相同张数比大小。四张同点炸弹压普通牌；一小王加一大王为最大王炸。点数 3 最小，2 大于 A，大王最大。</p><h3>胜负与积分</h3><p>地主先出完则地主胜，任一农民先出完则两位农民胜。全真人牌桌胜方每人 +24，负方每人 −24，最低 0；有 AI 不结算积分。</p>`:`<h3>标准版与变体</h3><p>标准版四人，基础 110 张，含两副牌和两张急牌。标准版和传送带可通过 Fieldlark三周年DLC 自选加牌，最多 148 张。对座组队，主牌初始为 3，点数大于 2、小于小王。主牌可按原点数组成顺子、连对和飞机；2 和王不参与连续牌型。</p><p>三人 86 张：去掉两副牌的黑桃 3–K、两张小王和一张急牌，加入一张大王；每人独立争先。基础版四人 54 张：一副牌，三张起炸，顺子至少三张、连对至少两对，不允许任何带牌组合，仅额外支持勾、叉、4A4，同样亮黑桃 3 定先手，不使用升变。</p><p>Fieldlark DLC 额外加入黑桃 A ×5、Delta A ×2、Delta 2–K 各2张、大小王各1张、急牌×7，共额外40张。可在创建标准房间时选择。</p><h3>开局</h3><p>可展示至少六张原生同点牌进行升变，多人升变取自然点数最大的牌为主。全桌共用 10 秒亮牌和升变，倒计时结束自动继续。多人亮黑桃 3 时用猜拳决定先手，每轮共用 10 秒，可同时出拳。无人亮牌时随机选先手。下一局由上一局最先出完者先发牌、先出牌。正常出牌按顺时针轮转。</p><h3>带牌</h3><p>标准版与三人版：N 张同点牌可带 1 至 N−2 个单位（N 至少为 3）。单位按单牌或对子计数。同点对子可以重复携带，大小王也可配对。首出时飞机优先，例如 55556666 算四张飞机。扣除飞机主体后，多出的同点牌也可作单牌或组成对子带出。其余带牌能全部配对就优先按对子计算，例如 6666AA 为四带一对，6666667777 为六带两对。单牌附件按实际张数计算，允许混合单牌、对子及更多同点牌。例如五带三可带一单加一对，六带四可带两单加一对或一单加三张同点牌；全部对子也可按张数跟单牌附件。附件不能与主组同点。连续两组及以上同样张数的主体也可组成飞机：每组四张可带一或两个单位，每组五张可带一至三个单位，以此类推；各组带牌单位数及类型一致。相同主组张数、附件单位数与单位类型才可比大小。基础版不允许带牌。</p><h3>特殊出牌</h3><p>大小王可压普通点，不能参与其他特殊管牌。</p><table><tr><th>出法</th><th>条件与效果</th></tr><tr><td>叉</td><td>两张同点，管同点单张；叉后只能勾，无人勾则叉牌者继续出牌。</td></tr><tr><td>勾</td><td>一张同点，管叉出的两张牌；勾后可用同点对子再叉，再用同点单牌勾；无人再叉则勾牌者自由出牌。</td></tr><tr><td>点</td><td>一张同点，管非勾叉对子。</td></tr><tr><td>死点</td><td>用同点单张点对 2 或对主牌，取得自由牌权。传送带中，死点者先抽牌，其余玩家自动不出并抽牌，然后由死点者领出。</td></tr><tr><td>压</td><td>普通点之后按出牌顺序响应。轮到自己时，可用一张大王、小王、2 或主牌压点，取得自由牌权。</td></tr><tr><td>死压</td><td>三张同点，管非勾叉对子，直接获牌权。进阶版可用四张同点截获死压牌权。</td></tr><tr><td>回</td><td>同花色单牌管小于 2 的非特殊单牌，每轮一次。进阶版要求相同牌型、张数，主体各点数组的花色构成逐组相同，带牌附件任意；不比较点数。2 和主牌不能作为双方主体。附件仍须符合带牌规则，且不能包含王。</td></tr><tr><td>黑桃 A</td><td>可以作为普通 A 单出；组合中可代替 3 到 2 的普通牌，不能代替王或急牌。可自动配牌或手动指定替代点数和花色。</td></tr><tr><td>急牌</td><td>选一张急牌和一张非急牌，在正式出牌阶段随时赠给任一仍在场的其他玩家，公开显示赠送牌的花色与点数；急牌弃掉，不占出牌次数，可继续正常出牌或使用急牌。仅剩一张急牌自动末名。</td></tr></table><h3>炸弹与 4A4A4</h3><p>四炸 &lt; 双王 &lt; 五炸 &lt; 六炸 &lt; 三王 &lt; 七炸 &lt; 八炸 &lt; 四王 &lt; 九炸 &lt; 十炸 &lt; 基础 4A4A4 &lt; 更大 4A4A4。炸弹可以管普通牌；叉只能用勾管，勾可以再叉再勾。更多同点炸弹继续按张数排列。</p><p>标准 4A4A4 至少三张 4 和两张 A，4 的数量必须多于 A；等级只计算能配齐的组合：至少三张 4、两张 A，使用全部 A 和比 A 多一张的 4 计级；额外的 4 可以一起出，但不升级，例如 44444AA 与 444AA 同级。基础版最低两张 4 和一张 A。</p><h3>优先管牌</h3><p>叉、勾、点、死压可在优先窗口直接响应。联机限时十秒；窗口结束后，只能按当前桌面继续出牌。</p><h3>进贡</h3><p>创建房间时可勾选启用，默认关闭。启用后，下一局发牌后，被抓住的玩家交出最大普通牌（急牌不参与）。抓一人时首位出完者收贡；抓两人时胜方对家各选一张贡牌。收贡者分别还任意一张手牌给对应进贡者，完成后才能开局。</p><h3>胜负、主牌与爆牌</h3><p>其他在场玩家都不出时，牌权持有者可任意领出合法牌型。四人局已出完者的最后一手无人管牌时，牌权交给其仍在场的对家。四人局首位出完者所在队获胜，其对家出完后剩 1 人升 1 级、剩 2 人升 2 级、无人剩余不升级；败队不升级。两队各自从 3 升至 A，超过 A 停在 A；已达 A 的队伍再次升级时本轮结束，下一轮两队归零、主牌回 3 并重新亮黑桃 3。轮内后续对局不再亮黑桃 3，下一局使用胜队的主牌。三人各自累计等级，第一位出完者获胜并升两级，第二位出完者升一级。升级最多到 A，任一已达 A 的玩家再次升级时，本局结算后全员回到 3。下一局使用第一名的主牌。</p><p>每人每局首次降至 10 张及以下时公布剩余张数，此后不再重复爆牌。“分”玩法停用。真人 4A4A4 胜方 +20、负方 −20，有 AI 不结算积分。多人对局返回大厅后由规则 AI 托管座位，对局继续；单人模式可随时结束本局。</p><h3>称号</h3><p>所有玩家均可选择墨线新秀。默认不佩戴，可在装备页面选择已获得的称号。</p>`;
 }
 function $$(s){return [...document.querySelectorAll(s)];}
 async function gameAction(action,extra={}){
   const room=state.room;
   if(!room)return;
+  if(action==='skill'&&room.options?.skillCount)extra={skillKey:room.game.conveyor.skill,...extra};
   const opening=room.game?.openingClock;
   const window=opening&&['reveal','promote','rps'].includes(action)?{matchId:room.matchId,openingPhase:room.game.phase,openingRound:opening.round}:{};
   return await mutation('action',{action,revision:room.revision,...window,...extra});
@@ -771,10 +881,10 @@ async function gameAction(action,extra={}){
 function wildRank(value){return typeof value==='object'?value?.rank:value;}
 function wildcardPayload(){
   const cards=(state.room?.game?.hand||[]).filter(c=>selected.has(c.id));
-  const wildIds=new Set(cards.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id))).map(c=>c.id));
+  const wildIds=new Set(cards.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&(state.room?.game?.conveyor?.skill==='wild'||state.room?.game?.conveyor?.skillSet?.includes('wild')))&&(!state.room?.game?.conveyor||!splitFor(c.id))).map(c=>c.id));
   if(!wildIds.size)return undefined;
   if(state.room?.game?.conveyor?.skill!=='wild'&&cards.every(c=>c.rank===14)&&(!state.room?.game?.conveyor||!conveyorDouble||!activeSplits().length))return undefined;
-  const map=Object.fromEntries(Object.entries(wildcardMap).filter(([id,value])=>wildIds.has(id)&&wildRank(value)>=3&&wildRank(value)<=(state.room?.game?.conveyor?.skill==='wild'?17:15)));
+  const map=Object.fromEntries(Object.entries(wildcardMap).filter(([id,value])=>wildIds.has(id)&&wildRank(value)>=3&&wildRank(value)<=((state.room?.game?.conveyor?.skill==='wild'||state.room?.game?.conveyor?.skillSet?.includes('wild'))?17:15)));
   return Object.keys(map).length?map:undefined;
 }
 function urgentSelected(){
@@ -848,9 +958,9 @@ function updateActionFeedback(r,g,canAct,canUrgent){
 }
 function showWildcard(){
   const fresh=state.room?.game?.hand.filter(c=>selected.has(c.id))||[];
-  const wild=fresh.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&state.room?.game?.conveyor?.skill==='wild')&&(!state.room?.game?.conveyor||!splitFor(c.id)));
-  if(state.room?.game?.conveyor?.skill!=='wild'&&fresh.length>1&&fresh.every(card=>card.rank===14)&&!(state.room?.mode==='conveyor'&&activeSplits().length>0)){toast('全是 A 时按原点数和花色出牌。');return;}
-  const conveyor=state.room?.mode==='conveyor', label=state.room?.game?.conveyor?.skill==='wild'?'A 和 K':'黑桃 A';
+  const wild=fresh.filter(c=>(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&(state.room?.game?.conveyor?.skill==='wild'||state.room?.game?.conveyor?.skillSet?.includes('wild')))&&(!state.room?.game?.conveyor||!splitFor(c.id)));
+  if(state.room?.game?.conveyor?.skill!=='wild'&&!state.room?.game?.conveyor?.skillSet?.includes('wild')&&fresh.length>1&&fresh.every(card=>card.rank===14)&&!(state.room?.mode==='conveyor'&&activeSplits().length>0)){toast('全是 A 时按原点数和花色出牌。');return;}
+  const conveyor=state.room?.mode==='conveyor', label=(state.room?.game?.conveyor?.skill==='wild'||state.room?.game?.conveyor?.skillSet?.includes('wild'))?'A 和 K':'黑桃 A';
   if(!wild.length||selected.size===1){toast('单张牌不能替代，请再选一张牌。');return;}
   if(conveyor){
     const options=wild.map((c,i)=>{
@@ -863,7 +973,7 @@ function showWildcard(){
     showModal('wildcard',`<h2 class="modal-title">${label} 配牌</h2><form class="form" id="wildcard-form">${options}<button class="primary full" type="submit">确认配牌</button></form>`);
     return;
   }
-  showModal('wildcard',`<h2 class="modal-title">${label} 配牌</h2><p class="modal-desc">每张${label}可以独立代替非王牌。选择 A 表示保留原点数。</p><form class="form" id="wildcard-form">${wild.map((c,i)=>`<label>第 ${i+1} 张${label}<select name="rank:${esc(c.id)}">${wildRanks().map(n=>`<option value="${n}" ${n===(wildRank(wildcardMap[c.id])||14)?'selected':''}>${ranks[n]}</option>`).join('')}</select><select name="suit:${esc(c.id)}" aria-label="替代花色">${Object.entries(suits).filter(([s])=>['S','H','C','D'].includes(s)||s==='T'&&state.room.options.dlc).map(([s,label])=>`<option class="${s==='T'?'violet-suit':''}" value="${s}" ${s===(wildcardMap[c.id]?.suit||c.suit)?'selected':''}>${label}</option>`).join('')}</select></label>`).join('')}<button class="primary full" type="submit">确认配牌 →</button></form>`,'WILDCARD DECLARATION');
+  showModal('wildcard',`<h2 class="modal-title">${label} 配牌</h2><p class="modal-desc">每张${label}可以独立代替非王牌。选择 A 表示保留原点数。</p><form class="form" id="wildcard-form">${wild.map((c,i)=>`<label>第 ${i+1} 张${label}<select name="rank:${esc(c.id)}">${wildRanks().map(n=>`<option value="${n}" ${n===(wildRank(wildcardMap[c.id])||14)?'selected':''}>${ranks[n]}</option>`).join('')}</select><select name="suit:${esc(c.id)}" aria-label="替代花色">${Object.entries(suits).filter(([s])=>['S','H','C','D'].includes(s)||s==='T'&&state.room.options.dlc?.delta).map(([s,label])=>`<option class="${s==='T'?'violet-suit':''}" value="${s}" ${s===(wildcardMap[c.id]?.suit||c.suit)?'selected':''}>${label}</option>`).join('')}</select></label>`).join('')}<button class="primary full" type="submit">确认配牌 →</button></form>`,'WILDCARD DECLARATION');
 }
 function selectionUpdate(){
  if(state.room?.mode==='conveyor')conveyorAfterRender();
@@ -896,11 +1006,11 @@ function selectionUpdate(){
  const hint=$('[data-action="hint"]');if(hint)hint.disabled=!!g.conveyor?.mustScavenge;
  const wildcardButton=$('[data-action="declare-wild"]');
  if(wildcardButton){
-   const hasOther=g.conveyor?.skill==='wild'&&selected.size>1||g.hand.some(c=>selected.has(c.id)&&(c.rank!==14||g.conveyor&&splitFor(c.id)));
-   wildcardButton.hidden=!hasOther||!g.hand.some(c=>selected.has(c.id)&&(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&g.conveyor?.skill==='wild')&&(!g.conveyor||!splitFor(c.id)));
+   const hasOther=(g.conveyor?.skill==='wild'||g.conveyor?.skillSet?.includes('wild'))&&selected.size>1||g.hand.some(c=>selected.has(c.id)&&(c.rank!==14||g.conveyor&&splitFor(c.id)));
+   wildcardButton.hidden=!hasOther||!g.hand.some(c=>selected.has(c.id)&&(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&(g.conveyor?.skill==='wild'||g.conveyor?.skillSet?.includes('wild')))&&(!g.conveyor||!splitFor(c.id)));
    const declared=wildcardPayload();
    for(const card of $$('.hand [data-card]')){
-     const match=g.hand.find(c=>c.id===card.dataset.card&&(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&g.conveyor?.skill==='wild'));
+     const match=g.hand.find(c=>c.id===card.dataset.card&&(c.rank===14&&c.suit==='S'||[13,14].includes(c.rank)&&(g.conveyor?.skill==='wild'||g.conveyor?.skillSet?.includes('wild'))));
      const change=match&&selected.has(match.id)?(typeof declared==='object'?declared[match.id]:declared):null;
      if(change)card.dataset.declaration='→'+ranks[wildRank(change)]+(suits[change.suit]||'');
      else delete card.dataset.declaration;
@@ -1138,7 +1248,7 @@ document.addEventListener('submit',async e=>{
   closeModal();await sync();toast('活动已发布');
  }
  if(f.id==='auth-form'){const data=Object.fromEntries(new FormData(f));await api(authTab,data);closeModal();renderedKey='';await sync();if(!state.room)toast(authTab==='login'?'欢迎回到VGC。':'注册成功，牌桌在等你。');}
- if(f.id==='create-form'){await api('create',{mode:createMode,single:screen==='single',options:{...(createMode==='standard'?{matchPoint:Number(f.elements.matchPoint.value)}:{}),allowMatching:f.elements.joinPolicy?.value==='match',allowSpectators:screen!=='single'&&!f.elements.disableSpectators?.checked,advancedHui:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedHui?.checked,advancedDead:['standard','trio','conveyor'].includes(createMode)&&!f.elements.disableAdvancedDead?.checked,dlc:f.elements.dlc?.checked||false,tribute:f.elements.tribute?.checked||false,...(createMode==='conveyor'?conveyorFormOptions(f):{})}});const count=screen==='single'?(createMode==='landlord'||createMode==='trio'?2:3):Number(f.elements.botCount.value);for(let i=0;i<count;i++)await api('bot',{model:f.elements.aiType.value==='model'});if(screen==='single'&&createMode!=='conveyor')await api('start',{});closeModal();await sync();}
+ if(f.id==='create-form'){await api('create',{mode:createMode,single:screen==='single',options:{...(createMode==='standard'?{matchPoint:Number(f.elements.matchPoint.value)}:{}),allowMatching:f.elements.joinPolicy?.value==='match',allowSpectators:screen!=='single'&&!f.elements.disableSpectators?.checked,advancedHui:['standard','trio','conveyor','brawl'].includes(createMode)&&!f.elements.disableAdvancedHui?.checked,advancedDead:['standard','trio','conveyor','brawl'].includes(createMode)&&!f.elements.disableAdvancedDead?.checked,dlc:anniversaryValues(f),tribute:f.elements.tribute?.checked||false,...(['conveyor','brawl'].includes(createMode)?conveyorFormOptions(f):{}),skillCount:Number(f.elements.skillCount?.value||1)}});const count=screen==='single'?(createMode==='landlord'||createMode==='trio'?2:3):Number(f.elements.botCount.value);for(let i=0;i<count;i++)await api('bot',{model:f.elements.aiType.value==='model'});if(screen==='single'&&!['conveyor','brawl'].includes(createMode))await api('start',{});closeModal();await sync();}
  if(f.id==='api-settings-form'){await api('model-settings',Object.fromEntries(new FormData(f)));f.reset();await sync();if(state.room)showSettingsModal();toast('模型 API 已保存。');}
  if(f.id==='account-form'){await api('account',Object.fromEntries(new FormData(f)));f.elements.currentPassword.value='';f.elements.newPassword.value='';await sync();if(state.room)showSettingsModal();toast('账号信息已更新。');}
  }catch(e){if(error)error.textContent=e.message;else toast(e.message);}finally{if(submit)submit.disabled=false;}
