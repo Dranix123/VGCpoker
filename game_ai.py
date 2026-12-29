@@ -151,9 +151,12 @@ def choice_moves(core, actor, choice):
     elif kind=='star-count':
         for n in range(choice['maximum']+1):yield dict(action='choice',value=n)
     elif kind=='harvest-gift':
-        yield dict(action='choice',ids=[])
+        urgent = [c['id'] for c in cards if c['rank']==18]
+        if not urgent: yield dict(action='choice',ids=[])
         for target in core.active():
-            if target!=actor:yield dict(action='choice',target=target,ids=[c['id'] for c in cards])
+            if target==actor: continue
+            if urgent and len(urgent)<size: yield dict(action='choice',target=target,ids=urgent)
+            yield dict(action='choice',target=target,ids=[c['id'] for c in cards])
     elif kind == 'stars':
         ids = [card['id'] for card in cards]
         yield dict(action='choice', ids=ids)

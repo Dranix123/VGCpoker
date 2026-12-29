@@ -134,6 +134,49 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(len(c.pile),before-4)
         self.assertEqual((c.resources[0]['joy'],c.resources[0]['loss']),(0,0))
 
+    def test_harvest_bot_allocates_pool(self):
+        g=self.game('extra','balance','anchor','money')
+        c=self.table(g,[[7,7,7,13],[9,10],[8],[10,11]])
+        for card,rank in zip(c.pile,[7,5,8,8,15,17]): card['rank']=rank
+        c.end_deal(0)
+        move=g.bot_action(0)
+        self.assertIn('pile-0',move['ids'])
+        g.action(0,**move)
+        move=g.bot_action(0)
+        self.assertEqual(move['target'],2)
+        self.assertEqual(set(move['ids']),{'pile-1','pile-2'})
+        g.action(0,**move)
+        self.assertFalse(c.pending)
+        self.assertIn('pile-4',[x['id'] for x in c.discard])
+        self.conservation(g)
+
+    def test_harvest_bot_completes_special_and_preserves_final_hand(self):
+        for hand, expected in [([4,4,14], [0,1]), ([9,9], []), ([], [2])]:
+            with self.subTest(hand=hand):
+                g=self.game('extra','balance','anchor','money')
+                c=self.table(g,[hand,[9],[8],[10]])
+                for card,rank in zip(c.pile,[4,14,17,5,6,7]): card['rank']=rank
+                c.end_deal(0)
+                self.assertEqual(g.bot_action(0)['ids'],['pile-'+str(i) for i in expected])
+
+    def test_harvest_urgent_must_be_kept_or_given(self):
+        from game_ai import choice_moves
+        g=self.game('extra','balance','anchor','money')
+        c=self.table(g,[[7],[9],[8],[10]])
+        for card in c.pile[:2]: card.update(rank=18,suit='U')
+        c.end_deal(0)
+        g.action(0,'choice',['pile-0'])
+        with self.assertRaisesRegex(RuleError,'急牌'):
+            g.action(0,'choice',['pile-2'],target=1)
+        moves=list(choice_moves(c,0,c.pending[0]))
+        self.assertTrue(moves)
+        self.assertTrue(all('pile-1' in move['ids'] for move in moves))
+        move=g.bot_action(0)
+        g.action(0,**move)
+        self.assertEqual(c.hands[0][-1]['id'],'pile-0')
+        self.assertIn('pile-1',[x['id'] for x in c.hands[move['target']]])
+        self.conservation(g)
+
     def test_harvest_pools_and_pressure_quota(self):
         g=self.game('pressure','extra','balance','money')
         c=self.table(g,[[15,9],[7],[8],[10]])
@@ -1031,6 +1074,32 @@ class ConveyorRules(unittest.TestCase):
         self.assertEqual(c.resources[0]['marks'],0)
         self.assertIsNone(c.last)
         self.conservation(g)
+
+    def test_seven_bot_finishes_with_wings_or_saves_marks(self):
+        for remaining in ([9,10,12],[9,9]):
+            g=self.game('seven')
+            c=self.table(g,[[5]*7+remaining,[8],[9],[10]])
+            g.action(0,'skill',[x['id'] for x in c.hands[0][:7]],effect='store')
+            if len(remaining)==3:
+                move=g.bot_action(0)
+                self.assertEqual(move['effect'],'release')
+                g.action(0,**move)
+            move=g.bot_action(0)
+            self.assertEqual(len(move['ids']),len(c.hands[0]))
+            g.action(0,**move)
+            self.assertIn(0,c.finished)
+
+    def test_seven_bot_reclaims_lead_without_restoring_fours(self):
+        g=self.game('seven')
+        c=self.table(g,[[5]*7+[7,9],[8],[9],[17,8]])
+        g.action(0,'skill',[x['id'] for x in c.hands[0][:7]],effect='store')
+        c.turn=3
+        g.action(3,'play',[c.hands[3][0]['id']])
+        g.action(0,**g.bot_action(0))
+        move=g.bot_action(0)
+        self.assertEqual(move['action'],'play')
+        g.action(0,**move)
+        self.assertEqual(c.last['kind'],'4A4')
 
     def test_seven_can_create_a_bomb(self):
         g=self.game('seven');c=self.table(g,[[4]*7+[9],[6],[7],[8]])

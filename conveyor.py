@@ -388,7 +388,9 @@ class ConveyorRound(Game):
         kept = []
         for q in self.pending:
             if not predicate(q): kept.append(q); continue
-            if q['kind'] in ('harvest','harvest-gift'): self.discard_cards(q['cards'])
+            if q['kind'] in ('harvest','harvest-gift'):
+                self.hands[q['seat']].extend(c for c in q['cards'] if c['rank']==18)
+                self.discard_cards(c for c in q['cards'] if c['rank']!=18)
             elif q['kind'] == 'stars': self.pile = q['cards'] + self.pile
             elif q['kind'] == 'retain': self.bottom_cards(q['cards'])
         self.pending = kept
@@ -1501,6 +1503,8 @@ class ConveyorRound(Game):
             by_id = {c['id']: c for c in q['cards']}
             if len(set(ids)) != len(ids) or any(i not in by_id for i in ids): raise RuleError('请选择窗口中提供的牌。')
             chosen = [by_id[i] for i in ids]
+        if kind=='harvest-gift' and any(c['rank']==18 and c not in chosen for c in q['cards']):
+            raise RuleError('丰收的急牌必须自留或赠送。')
         self.pending.pop(0)
         existing = {id(item) for item in self.pending}
         if kind in ('mutation-window', 'mutation-draw'):
@@ -1701,6 +1705,87 @@ class ConveyorRound(Game):
             return dict(action='skill', ids=[card['id']])
         return None
 
+    def seven_move(self, seat, hand, moves):
+        marks = self.resources[seat].get('markCards', [])
+        counts = Counter(c['rank'] for c in hand)
+        if self.finishing_turn(seat) and hand:
+            # Large carried combinations need not appear in the candidate shortlist.
+            try:
+                self.validate_play(seat, hand)
+            except RuleError:
+                pass
+            else:
+                return dict(action='play', ids=[c['id'] for c in hand])
+        if len(marks) < 7:
+            small = [c for c in hand if c['rank'] in (3,4,5,6)]
+            small.sort(key=lambda c: (counts[c['rank']], self.card_value(seat,c)))
+            store = small[:7-len(marks)]
+            if store and len(store)==len(hand) and self.finishing_turn(seat):
+                return dict(action='skill', effect='store', ids=[c['id'] for c in store])
+            special = max((m for m in moves if m['label']=='4A4'), key=lambda m:m['n'], default=None)
+            if special:
+                if self.last and self.last_seat != seat: return special
+                store = [c for c in store if c['id'] not in special['ids']]
+            if store: return dict(action='skill', effect='store', ids=[c['id'] for c in store])
+            return None
+        if self.last and self.last.get('special') in SPECIALS and not self.last.get('direct'):
+            return None
+        # A matching bomb can absorb the remaining cards as wings on a free lead.
+        if self.finishing_turn(seat):
+            for rank in sorted(range(7,16), key=lambda r: counts[r], reverse=True):
+                created = [dict(c,rank=rank,suit='H') for c in marks]
+                try:
+                    self.validate_play(seat, hand + created)
+                except RuleError:
+                    continue
+                return dict(action='skill', effect='release', ranks=[rank]*7, suits=['H']*7)
+        if self.last and not moves and self.last_seat != seat:
+            ranks = [4]*4 + [14]*3
+            created = [dict(c,rank=r,suit='H') for c,r in zip(marks,ranks)]
+            try:
+                self.validate_play(seat, created)
+            except RuleError:
+                return None
+            return dict(action='skill', effect='release', ranks=ranks, suits=['H']*7)
+
+    def harvest_move(self, seat, hand, choice):
+        cards = choice['cards']
+        if choice['kind'] == 'harvest-gift':
+            opponents = [s for s in self.active() if self.owners[s] != self.owners[seat]]
+            if opponents:
+                target = min(opponents, key=lambda s: len(self.hands[s]))
+                # Avoid sending pairs, wildcards or high cards to the closest rival.
+                gifts = {}
+                urgent = [c['id'] for c in cards if c['rank']==18]
+                for card in cards:
+                    if card['rank'] not in (4, 14) and 3 <= self.card_value(target, card) <= 10 and self.allowed_card(target, card):
+                        gifts.setdefault(card['rank'], card['id'])
+                if urgent or gifts:
+                    return dict(action='choice', ids=urgent+list(gifts.values()), target=target)
+            return dict(action='choice', ids=[])
+
+        ranks = Counter(c['rank'] for c in hand)
+        missing = Counter({4:3, 14:2}) - ranks
+        if ranks[4] + ranks[14] and missing and not (missing - Counter(c['rank'] for c in cards)):
+            keep = []
+            for card in cards:
+                if missing[card['rank']]:
+                    keep.append(card['id'])
+                    missing[card['rank']] -= 1
+            return dict(action='choice', ids=keep)
+        keep = []
+        for card in cards:
+            rank = card['rank']
+            if rank != 18 and ranks[rank] == 3:
+                keep.append(card['id'])
+                ranks[rank] += 1
+        # Avoid adding loose cards to an already playable final hand.
+        if not keep and (not hand or not classifications(list(ranks.elements()), 'standard', self.main)):
+            best = max(cards, key=lambda c: (c['rank']==14 and c['suit']=='S', self.card_value(seat,c)))
+            if not hand or self.card_value(seat,best) >= 16 or (best['rank']==14 and best['suit']=='S'):
+                keep.append(best['id'])
+        return dict(action='choice', ids=keep)
+
     def bot_action(self, seat):
         if self.pending:
             q = self.pending[0]
@@ -1708,7 +1793,7 @@ class ConveyorRound(Game):
             kind = q['kind']; ids = []; args = {}
             hand = sorted(self.hands[seat], key=lambda c: self.card_value(seat, c))
             if kind in ('harvest','harvest-gift'):
-                return dict(action='choice',ids=[q['cards'][0]['id']] if kind=='harvest' and not hand else [])
+                return self.harvest_move(seat, hand, q)
             if kind in ('mutation-window','mutation-draw'):
                 return dict(action='choice', value=int(kind=='mutation-window' and bool(self.mutation_targets(seat,q['acting']))))
             if kind in ('split', 'discard', 'give', 'duel', 'stash'):
@@ -1777,17 +1862,9 @@ class ConveyorRound(Game):
                 return dict(action='skill')
             if key=='show' and self.pile and self.resources[seat].get('usedAt')!=self.resources[seat]['turns']:
                 return dict(action='skill')
-            if key == 'seven':
-                marks = self.resources[seat].get('marks', 0)
-                storable = [c for c in hand if c['rank'] in (3, 4, 5, 6)][:7-marks]
-                if storable: return dict(action='skill', effect='store', ids=[c['id'] for c in storable])
-                if marks == 7 and (not self.last or self.last.get('special') not in ('cross', 'hook')):
-                    for start in range(3, 9):
-                        ranks = list(range(start, start + 7))
-                        combo = classifications(ranks, 'standard', self.main)[0]
-                        old = self.last
-                        if not old or old.get('direct') and self.last_seat == seat or not old['power'] and old.get('baseKind', old['kind']) == '顺子' and old['n'] == 7 and combo['value'] > old['value']:
-                            return dict(action='skill', effect='release', ranks=ranks)
+            if key == 'seven' and not self.priority and not self.direct_passes:
+                move = self.seven_move(seat, hand, normal_moves)
+                if move: return move
             if key=='double' and self.resources[seat].get('splitAt')!=self.resources[seat]['turns']:
                 source=next((c for c in hand if c['rank'] in (14,15,self.main)),None)
                 if source and not normal_moves and self.last and self.last.get('kind')=='对子':

@@ -254,9 +254,9 @@ function conveyorChoice(q,c){
   return `<section class="conveyor-choice"><h3>${esc(q.title)}</h3>${targets?'<p>禁手一回合：'+targets+'</p>':''}<div class="choice-actions"><button class="primary" data-action="cv-mutation" data-value="1">${targets?'发动异变':'生成一张'}</button><button class="secondary" data-action="cv-mutation" data-value="0">跳过</button></div></section>`;
  }
  const key=JSON.stringify([state.room?.matchId,q.kind,q.seat,q.cards?.map(x=>x.id),q.count,q.maximum,q.left]);
- if(key!==conveyorChoiceKey){conveyorChoiceKey=key;conveyorChosen=[];}
+ if(key!==conveyorChoiceKey){conveyorChoiceKey=key;conveyorChosen=q.kind==='harvest-gift'?q.cards.filter(x=>x.rank===18).map(x=>x.id):[];}
  const cards=q.cards||[];
- const cardChoice=cards.length?`<div class="choice-cards">${cards.map(x=>`<button type="button" aria-pressed="${conveyorChosen.includes(x.id)}" class="choice-card ${conveyorChosen.includes(x.id)?'chosen':''} ${x.deepBlue?'deep-blue':['T','X'].includes(x.suit)?'violet-suit':['H','D'].includes(x.suit)||x.rank===17?'red':''}" data-action="cv-choice-card" data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]||'○'}${q.prices?' · '+q.prices[x.id]+'金':''}${q.kind==='stars'&&conveyorChosen.includes(x.id)?`<small class="choice-order" aria-hidden="true">${conveyorChosen.indexOf(x.id)+1}</small>`:''}</button>`).join('')}</div><p>${conveyorChosen.map(id=>{const x=cards.find(x=>x.id===id);return visibleCard(x);}).join(q.kind==='stars'?' → ':' · ')}</p>`:'<p>需要选牌时，请在手牌中选择。</p>';
+ const cardChoice=cards.length?`<div class="choice-cards">${cards.map(x=>`<button type="button" aria-pressed="${conveyorChosen.includes(x.id)}" class="choice-card ${conveyorChosen.includes(x.id)?'chosen':''} ${x.deepBlue?'deep-blue':['T','X'].includes(x.suit)?'violet-suit':['H','D'].includes(x.suit)||x.rank===17?'red':''}" data-action="cv-choice-card" ${q.kind==='harvest-gift'&&x.rank===18?'disabled':''} data-id="${esc(x.id)}">${ranks[x.rank]}${suits[x.suit]||'○'}${q.prices?' · '+q.prices[x.id]+'金':''}${q.kind==='stars'&&conveyorChosen.includes(x.id)?`<small class="choice-order" aria-hidden="true">${conveyorChosen.indexOf(x.id)+1}</small>`:''}</button>`).join('')}</div><p>${conveyorChosen.map(id=>{const x=cards.find(x=>x.id===id);return visibleCard(x);}).join(q.kind==='stars'?' → ':' · ')}</p>`:'<p>需要选牌时，请在手牌中选择。</p>';
  let extra='';
  const skill=q.skill===undefined?c.skill:q.skill;
  if(q.kind==='harvest-gift')extra+=skillOptions('target','赠送给',conveyorTargets(c));
@@ -281,7 +281,7 @@ function conveyorChoiceProgress(q,handCount){
  const exact=['maximum','urgent-max','duel','gift-card'].includes(q.kind)?1:['discard','give','swap-other'].includes(q.kind)?Math.min(q.count,handCount):q.kind==='stars'?q.cards.length:null;
  const maximum=q.kind==='retain'?1:q.kind==='buy'?Math.min(q.cards.length,q.maximum??q.cards.length):q.kind==='split'?handCount-1:['redemption','inspire','scavenge'].includes(q.kind)?q.maximum??null:null;
  const minimum=['split','scavenge'].includes(q.kind)?1:0;
- const labels={redemption:q.title,inspire:q.title,discard:q.title,give:q.title,duel:q.title,stars:'按点击顺序排列，左侧先发',retain:'选中的牌会保留',buy:'可多选，已选花费 '+conveyorChosen.reduce((n,id)=>n+(q.prices?.[id]||0),0)+' 金钱',reflux:'选中的已出牌放回牌堆底',stash:'选中的手牌存入展示区',split:'选中的牌分给手牌 B'};
+ const labels={harvest:'未自留的急牌必须赠送','harvest-gift':'赠送选中的牌，急牌必选',redemption:q.title,inspire:q.title,discard:q.title,give:q.title,duel:q.title,stars:'按点击顺序排列，左侧先发',retain:'选中的牌会保留',buy:'可多选，已选花费 '+conveyorChosen.reduce((n,id)=>n+(q.prices?.[id]||0),0)+' 金钱',reflux:'选中的已出牌放回牌堆底',stash:'选中的手牌存入展示区',split:'选中的牌分给手牌 B'};
  const hasCards=!!q.cards||conveyorHandChoices.has(q.kind);
  return {valid:exact!==null?count===exact:count>=minimum&&(maximum===null||count<=maximum),text:hasCards?`${labels[q.kind]||'选择手牌'} · 已选 ${count}${exact!==null?' / '+exact:maximum!==null?' / 最多 '+maximum:minimum?' / 至少 '+minimum:''} 张`:''};
 }

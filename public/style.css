@@ -768,7 +768,9 @@ footer{gap:24px}
 .prep-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px}
 .prep-controls p{width:100%;text-align:center;color:#5b5b52;font-size:13px}
 .prep-controls .primary{min-width:155px;min-height:44px}
-.conveyor-lobby .prep-map{height:245px;margin-bottom:20px}
+.conveyor-lobby .prep-map{height:280px;margin-bottom:20px}
+.conveyor-lobby .prep-count{inset:96px max(24%,90px);gap:1px}
+.conveyor-lobby .prep-count strong{font-size:38px}
 
 .in-game main{padding-inline:max(12px,2.2vw,env(safe-area-inset-left)) max(12px,2.2vw,env(safe-area-inset-right))}
 .in-game #view{min-height:0}
@@ -974,7 +976,8 @@ footer{gap:24px}
   #view:has(.prep-map) .room-heading h1{font-size:18px}
   .conveyor-lobby{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,30%);gap:12px;align-items:start}
   .conveyor-lobby>.skill-ready{display:flex;flex-direction:column;position:sticky;top:5px;max-height:calc(100svh - 10px);overflow:auto}
-  .conveyor-lobby .prep-map{height:190px}
+  .conveyor-lobby .prep-map{height:250px}
+  .conveyor-lobby .prep-count{inset-block:82px}
   .prep-seat .avatar{width:32px;height:32px;font-size:18px}
 }
 @media(max-width:999px){
