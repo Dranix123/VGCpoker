@@ -20,7 +20,7 @@ import socket
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from guandan import LEVELS as GUANDAN_LEVELS
-from engine import Game, RuleError, MODES, LABELS, printed_rank
+from engine import Game, RuleError, MODES, LABELS, printed_rank, anniversary_options
 from conveyor import ConveyorGame
 from conveyor_skills import SKILLS, available as conveyor_skills, can_open
 from analytics import Analytics
@@ -185,7 +185,7 @@ def daily_checkin(uid):
 
 DISABLED = set()
 SHOP = {
-    'effects': {'星芒绽放': 1500, '碧波涟漪': 1500, '红枫飞舞': 1500, '彩带': None, '冰晶飘雪': None, '流萤夜光': None, '紫电穿云': None},
+    'effects': {'星芒绽放': 1500, '碧波涟漪': 1500, '红枫飞舞': 1500, '彩带': None, '冰晶飘雪': None, '流萤夜光': None, '紫电穿云': None, '鎏金烟火': None, '星河流陨': None, '樱吹雪': None, '极光之幕': None},
     'titles': {'银笔高手': 1100, '黑金大师': 1400, '牌桌宗师': 1800, '无冕传奇': 2400},
 }
 
@@ -263,20 +263,26 @@ def reset_skill_order(room):
     if room['mode'] != 'conveyor': return
     for player in room['players']:
         player.pop('skill', None)
+        player.pop('skillSet', None)
         player.pop('botSkill', None)
     room['skillFirst'] = secrets.randbelow(4) if len(room['players']) == 4 else None
 
 def skill_turn(room):
     first = room.get('skillFirst')
     if first is None: return None
-    for offset in range(4):
-        seat = (first + offset) % 4
-        if not room['players'][seat].get('skill'): return seat
+    for pick in range(room.get('options',{}).get('skillCount',1)):
+        for offset in range(4):
+            seat = (first + offset) % 4
+            p = room['players'][seat]
+            if len(p.get('skillSet', [p['skill']] if p.get('skill') else [])) <= pick: return seat
     return None
 
 def clear_disabled(room):
     if room.get('game') and room['game'].phase != 'over': return
     for p in room['players']:
+        if p.get('skillSet'):
+            p['skillSet'] = [k for k in p['skillSet'] if k not in DISABLED]
+            if p['skillSet']: p['skill'] = p['skillSet'][0]
         for field in ('skill','botSkill'):
             if p.get(field) in DISABLED: p.pop(field, None)
 
@@ -498,7 +504,7 @@ def persist_result(room, reason='normal'):
     room['settled'] = True
     if g.mode == 'conveyor':
         from conveyor_skills import rotate_rm
-        rotate_rm(room, g.core.skills)
+        rotate_rm(room, [k for i in range(len(g.core.skills)) for k in g.core.keys_for(i)])
     g.announce('真人对局已结算积分。' if rated else '练习对局：含AI玩家，本局不计积分。')
 
 def room_of(uid):
@@ -631,9 +637,9 @@ def opening_keep(game, action):
 def perform_game_action(room, seat, move):
     clock = room.get('priorityClock')
     g = room['game']
-    pressure = g.mode == 'conveyor' and move.get('action') == 'skill' and g.core.skills[g.actor(seat, move.get('actor'))] in ('pressure','mutation')
-    pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='retrieve' and g.core.skills[g.actor(seat,move.get('actor'))]=='stash')
-    pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='release' and g.core.skills[g.actor(seat,move.get('actor'))]=='seven')
+    pressure = g.mode == 'conveyor' and move.get('action') == 'skill' and move.get('skillKey',g.core.skills[g.actor(seat, move.get('actor'))]) in ('pressure','mutation')
+    pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='retrieve' and move.get('skillKey',g.core.skills[g.actor(seat,move.get('actor'))])=='stash')
+    pressure = pressure or (g.mode=='conveyor' and move.get('action')=='skill' and move.get('effect')=='release' and move.get('skillKey',g.core.skills[g.actor(seat,move.get('actor'))])=='seven')
     choice = g.mode == 'conveyor' and move.get('action') == 'choice' and g.core.pending and g.core.owners[g.core.pending[0]['seat']] == seat
     urgent = move.get('action') == 'urgent'
     responder = priority_responder(g)
@@ -683,7 +689,7 @@ def perform_game_action(room, seat, move):
         key = kind + '-' + str(printed_rank(play['ranks'][0])) if kind in ('单张', '对子') else kind
         if kind == '死点': key = '点'
         if '张飞机' in kind: key = '飞机带对' if kind.endswith('对') else '飞机带单' if '带' in kind else '飞机'
-        if g.mode == 'conveyor' and g.core.skills[play['seat']] == 'twins':
+        if g.mode == 'conveyor' and 'twins' in g.core.keys_for(play['seat']):
             items.append({'text':g.core.name(play['seat'])+'出牌'})
         items += [{'effect': 'play'}, {'voice': key}]
     elif action not in silent_requests:
@@ -694,7 +700,7 @@ def perform_game_action(room, seat, move):
         played = g.last_voice_play is not previous
         actor = move.get('actor', g.actor(seat))
         if not played and action not in silent_requests:
-            key = 'cv-urgent-' + move.get('effect', 'discard') if action == 'urgent' else 'cv-skill-' + g.core.skills[actor] if action == 'skill' else 'cv-choice' if action == 'choice' else labels.get(action, 'cv-action')
+            key = 'cv-urgent-' + move.get('effect', 'discard') if action == 'urgent' else 'cv-skill-' + move.get('skillKey',g.core.skills[actor]) if action == 'skill' else 'cv-choice' if action == 'choice' else labels.get(action, 'cv-action')
             if key in ('cv-urgent-silence', 'cv-urgent-judge-boost', 'cv-skill-mutation'): key = 'cv-action'
             items = [{'voice': key}]
         for report in reports:
@@ -727,12 +733,12 @@ CHAT_PHRASES = (
 
 def matchable(room, mode=None):
     return (room['code'] != RESERVED_ROOM and not room.get('single') and not room['options'].get('_alternate')
-            and room['options'].get('allowMatching') is True and (mode is None or room['mode'] == mode)
+            and room['options'].get('allowMatching') is True and (mode is None or ('brawl' if room['options'].get('skillCount') else room['mode']) == mode)
             and (not room.get('game') or room['game'].phase == 'over') and len(room['players']) < MODES[room['mode']]
             and any(p['id'] == room['host'] and not p.get('bot') and p.get('connected') and time.time() - p.get('seen', 0) < 15 for p in room['players']))
 
 def match_counts():
-    return {mode: sum(matchable(r, mode) for r in ROOMS.values()) for mode in MODES}
+    return {mode: sum(matchable(r, mode) for r in ROOMS.values()) for mode in (*MODES,'brawl')}
 
 def can_watch_finished(game, seat):
     return bool(game and game.phase == 'play' and seat is not None and seat in game.finished and seat not in game.urgent_last)
@@ -800,7 +806,7 @@ def room_view(room, uid):
         avatars=dict(c.execute('SELECT user_id,version FROM avatars WHERE user_id IN (?,?,?,?)',
                                ([p['id'] for p in room['players'] if not p.get('bot')]+[None]*4)[:4]))
     return {'skillFirst': room.get('skillFirst'), 'skillTurn': skill_turn(room) if not g else None, 'seatGrades': grades, 'single': bool(room.get('single')), 'code': room['code'], 'mode': room['mode'], 'host': room['host'], 'seat': seat, 'finishedWatch':finished_watch, 'viewSeat':player_seat,
-            'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [dict({k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'botSkill')}, **({'avatar':avatars[p['id']]} if not p.get('bot') and p['id'] in avatars else {})) for p in room['players']],
+            'canWatchFinished':not spectator and can_watch_finished(g, seat), 'players': [dict({k: p.get(k) for k in ('id', 'name', 'bot', 'model', 'connected', 'autoplay', 'skill', 'skillSet', 'botSkill')}, **({'avatar':avatars[p['id']]} if not p.get('bot') and p['id'] in avatars else {})) for p in room['players']],
             'skills': skill_catalog(room['options']) if room['mode'] == 'conveyor' else [], 'spectator': spectator, 'matchId': room.get('matchId'), 'capacity': MODES[room['mode']], 'options': {k:v for k,v in room['options'].items() if not k.startswith('_')}, 'rated': all(not p.get('bot') for p in room['players']), 'canLeave': bool(room['options'].get('_alternate')),
             'audioEvent': {'id':room['audioEvent']['id'], 'items':[{k:v for k,v in item.items() if k != 'recipient'} for item in room['audioEvent']['items'] if 'recipient' not in item or item['recipient'] == uid]} if room.get('audioEvent') and not spectator else None, 'audioWaiting': audio_waiting(room) if not spectator else False, 'bubbles': {str(i): room['bubbles'][p['id']]['text'] for i, p in enumerate(room['players']) if room.get('bubbles', {}).get(p['id'], {}).get('expires', 0) > time.time()}, 'game': game, 'revision': room['revision']}
 
@@ -1235,7 +1241,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/match':
             if room: raise RuleError('请先离开当前房间。')
             mode = b.get('mode')
-            if mode not in MODES: raise RuleError('未知玩法。')
+            if mode not in (*MODES,'brawl'): raise RuleError('未知玩法。')
             target = next((r for r in ROOMS.values() if matchable(r, mode)), None)
             if not target: raise RuleError('暂无可匹配房间，可先创建房间。')
             b = {'code': target['code']}; path = '/api/join'
@@ -1244,7 +1250,8 @@ class Handler(BaseHTTPRequestHandler):
         if single and not reserved: raise RuleError('房间不存在，请检查六位房间号。')
         if path == '/api/create' or reserved and (single or RESERVED_ROOM not in ROOMS):
             if room: raise RuleError('请先离开当前房间。')
-            mode = 'standard' if reserved else b.get('mode', 'landlord')
+            brawl = not reserved and b.get('mode') == 'brawl'
+            mode = 'standard' if reserved else 'conveyor' if brawl else b.get('mode', 'landlord')
             if mode not in MODES: raise RuleError('未知玩法。')
             code = ''.join(secrets.choice('0123456789') for _ in range(6))
             while code in ROOMS or code == RESERVED_ROOM: code = ''.join(secrets.choice('0123456789') for _ in range(6))
@@ -1253,9 +1260,13 @@ class Handler(BaseHTTPRequestHandler):
             options = {k: b.get('options', {}).get(k) is True for k in ('advancedHui', 'advancedDead', 'dlc', 'tribute')}
             for key in ('advancedHui', 'advancedDead'): options[key] = mode in ('standard', 'trio', 'conveyor') and b.get('options', {}).get(key, True) is True
             for key in ('allowMatching', 'allowSpectators'): options[key] = not reserved and not b.get('single') and b.get('options', {}).get(key, True) is True
+            options['dlc'] = mode in ('standard','conveyor') and anniversary_options(b.get('options', {}).get('dlc'))
             if mode == 'conveyor':
-                options['dlc'] = False
                 options['tribute'] = False
+                if brawl:
+                    count = b.get('options',{}).get('skillCount',2)
+                    if type(count) is not int or not 2 <= count <= 4: raise RuleError('每人可选 2 到 4 个技能。')
+                    options['skillCount'] = count
                 options['recycle'] = False
                 options['firstOutEndsRound'] = b.get('options', {}).get('firstOutEndsRound') is True
                 options['rmBan'] = b.get('options', {}).get('rmBan', True) is True
@@ -1347,12 +1358,16 @@ class Handler(BaseHTTPRequestHandler):
                     if not host or not player.get('bot'): raise RuleError('只有房主可以为 AI 指定技能。')
                 key = b.get('skill')
                 choices = selectable(room['options'])
+                picked = player.get('skillSet',[])
+                choices = [k for k in choices if k not in picked]
                 if target == room['skillFirst']:
                     choices = [k for k in choices if can_open(k)]
                 if not choices: raise RuleError('没有符合首出条件的技能。')
                 if player.get('bot') and key is None: key = secrets.choice(choices)
                 if key not in choices: raise RuleError('该技能未开放或不能首出。')
-                player['skill'] = key
+                if room['options'].get('skillCount'):
+                    player['skillSet'] = picked + [key]
+                player['skill'] = picked[0] if picked else key
                 room['revision'] += 1
                 return self.respond({'ok':True, 'room':room_view(room, uid)})
             if path == '/api/autoplay':
@@ -1439,7 +1454,7 @@ class Handler(BaseHTTPRequestHandler):
                     clear_disabled(room)
                     choices = selectable(room['options'])
                     if not choices: raise RuleError('暂无可用技能。')
-                    if any(p.get('skill') not in choices for p in room['players']): raise RuleError('请等待所有玩家选择技能。')
+                    if skill_turn(room) is not None or any(k not in choices for p in room['players'] for k in p.get('skillSet',[p.get('skill')])): raise RuleError('请等待所有玩家选择技能。')
                     previous = dict(previous or {}, first=room['skillFirst'])
                     room['game'] = ConveyorGame(room['mode'], room['players'], game_options, previous, interactive=True)
                 else:
@@ -1480,7 +1495,7 @@ class Handler(BaseHTTPRequestHandler):
                     if b['matchId'] != room['matchId']: raise RuleError('对局已更新，请重新选择赠牌。')
                 elif b.get('revision') != room['revision']:
                     raise RuleError('牌桌已变化，请按最新局面出牌。')
-                args = {k: v for k, v in b.items() if k in ('action', 'ids', 'value', 'rank', 'target', 'wildcard', 'special', 'actor', 'effect', 'direction', 'double', 'ranks', 'suits', 'suit')}
+                args = {k: v for k, v in b.items() if k in ('action', 'ids', 'value', 'rank', 'target', 'wildcard', 'special', 'actor', 'skillKey', 'effect', 'direction', 'double', 'ranks', 'suits', 'suit')}
                 perform_game_action(room, seat, args)
                 persist_result(room)
             elif path == '/api/resign':

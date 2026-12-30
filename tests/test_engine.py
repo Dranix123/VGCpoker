@@ -338,6 +338,86 @@ class Rules(unittest.TestCase):
         g.action(1,'play',['d0','d1']);g.action(0,'dot',['a0'])
         self.assertEqual(g.turn,2);self.assertIsNone(g.last);self.assertEqual(g.seat_plays[0]['kind'],'死点')
 
+    def test_bot_bombs_for_bulk_lead_and_preserves_partner(self):
+        for tail in ([7,7,7,8,8,8],[7,7,8,8,9,9]):
+            for leader in (2,3):
+                g=table();g.turn=leader
+                g.hands[0]=cards([5]*4+tail,prefix='a')
+                g.hands[leader]=cards([15,9,8,7],prefix='d')
+                g.action(leader,'play',['d0'])
+                g.turn=0
+                move=g.bot_action(0)
+                if leader==2:self.assertEqual(move['action'],'pass')
+                else:self.assertEqual(move.get('label'),'炸弹')
+
+    def test_bot_uses_spade_ace_for_pattern_and_runs(self):
+        for ranks,label in [([4,4,14,14],'4A4'),([5,6,8,9],'顺子'),
+                            ([5,5,5,6,6],'飞机'),([5,5,6,6,7],'连对')]:
+            g=table();g.turn=0
+            g.hands[0]=cards(ranks+[14,11],prefix='a')
+            for card in g.hands[0]:card['suit']='H'
+            g.hands[0][-2]['suit']='S'
+            move=g.bot_action(0)
+            self.assertEqual(move.get('label'),label)
+            self.assertIn(g.hands[0][-2]['id'],move['ids'])
+            g.action(0,**move)
+            self.assertEqual(g.last['kind'],label)
+
+    def test_standard_memory_tracks_gift_and_printed_wildcard(self):
+        g=table();g.turn=0
+        g.hands[0]=cards([18,14,8],prefix='a')
+        g.hands[0][1]['suit']='S'
+        g.action(0,'urgent',['a0','a1'],target=1)
+        self.assertEqual(g.public_gifts['a1'],(1,'wild'))
+        self.assertEqual(g.unplayed_faces['wild'],2)
+        g.turn=1
+        g.action(1,'play',['10','a1'],wildcard={'a1':6})
+        self.assertNotIn('a1',g.public_gifts)
+        self.assertEqual((g.unplayed_faces['wild'],g.unplayed_faces[6]),(1,7))
+
+    def test_standard_gifts_avoid_bombs_without_reading_hidden_faces(self):
+        g=table();g.turn=0
+        g.hands[0]=cards([4,6,9,9,18],prefix='a')
+        for card in g.hands[1][:3]:
+            card['rank']=4
+            g.public_gifts[card['id']]=(1,4)
+        move=g.bot_action(0)
+        self.assertEqual(move['action'],'urgent')
+        self.assertFalse(move['target']==1 and 'a0' in move['ids'])
+        g.hands[3]=cards([6]*5,prefix='other')
+        self.assertEqual(g.bot_action(0),move)
+        g.hands[1]=cards([16],prefix='joker')
+        g.public_gifts={'joker0':(1,16)}
+        g.hands[0]=cards([17,6,9,9,18],prefix='a')
+        move=g.bot_action(0)
+        self.assertEqual((move['action'],move['target']),('urgent',1))
+        self.assertIn('a1',move['ids'])
+
+    def test_standard_exhausted_rank_lowers_gift_risk(self):
+        g=table();g.turn=0
+        g.hands[0]=cards([7,9,18],prefix='a')
+        g.hands[3]=cards([7]*7+[8],prefix='d')
+        before=g.gift_risks(0,g.hands[0][:2],[1])
+        g.turn=3
+        g.action(3,'play',['d'+str(i) for i in range(7)])
+        after=g.gift_risks(0,g.hands[0][:2],[1])
+        self.assertGreater(before[1,7],after[1,7])
+        self.assertEqual(after[1,7],0)
+
+    def test_bot_saves_urgent_until_loose_card_or_enemy_close(self):
+        g=table();g.turn=0
+        g.hands[2]=cards([7],prefix='mate')
+        g.hands[0]=cards([6,6,9,9,18],prefix='a')
+        self.assertEqual(g.bot_action(0)['action'],'play')
+        g.hands[1]=cards([5],prefix='b')
+        move=g.bot_action(0)
+        self.assertEqual((move['action'],move['target']),('urgent',1))
+        g=table();g.turn=0
+        g.hands[0]=cards([4,8,8,9,9,18],prefix='a')
+        self.assertEqual(set(g.bot_action(0)['ids']),{'a0','a5'})
+        g.hands[0]=cards([6,18],prefix='a')
+        self.assertEqual(g.bot_action(0)['action'],'urgent')
+
     def test_bot_reserves_cards_for_urgent_gifts(self):
         g=table();g.interactive=True
         for p in g.players:p['bot']=True
@@ -597,15 +677,30 @@ class Rules(unittest.TestCase):
         game.action(2, 'play', ['20'])
         self.assertEqual(game.priority['pending'], [3, 0, 1])
 
+    def test_anniversary_decks(self):
+        from conveyor import ConveyorGame
+        players = [dict(id=i,name=str(i),bot=True,skill='balance') for i in range(4)]
+        for extras, size in [({},110),({'urgent':1},111),({'aces':5},113),
+                             ({'delta':True},136),({'jokers':True},112),
+                             (dict(urgent=9,aces=3,delta=True,jokers=True),148)]:
+            options = dict(dlc=extras)
+            standard = Game('standard',players,options)
+            belt = ConveyorGame('conveyor',players,options,interactive=False)
+            self.assertEqual(sum(map(len,standard.hands)),size)
+            self.assertEqual(len(belt.core.all_cards),size)
+            faces = lambda cards: Counter((c['rank'],c['suit']) for c in cards)
+            self.assertEqual(faces(standard.cards),faces(belt.core.all_cards.values()))
+            self.assertEqual(len(deck('basic',extras)),54)
+
     def test_decks(self):
         self.assertEqual([len(deck(m)) for m in MODES], [54, 110, 86, 54, 110, 108])
         d = deck('trio')
         self.assertFalse(any(c['suit'] == 'S' and c['rank'] <= 13 for c in d))
         self.assertEqual(Counter(c['rank'] for c in d)[17], 3)
-        dlc=deck('standard',True)
-        self.assertEqual(len(dlc),150)
+        dlc=deck('standard',dict(urgent=7,aces=3,delta=True,jokers=True))
+        self.assertEqual(len(dlc),148)
         self.assertEqual(Counter(c['rank'] for c in dlc if c['suit']=='T'),Counter({r:2 for r in range(3,16)}))
-        self.assertEqual(sum(c['suit']=='S' and c['rank']==14 for c in dlc),7)
+        self.assertEqual(sum(c['suit']=='S' and c['rank']==14 for c in dlc),5)
         self.assertEqual(sum(c['rank']==18 for c in dlc),9)
 
     def test_three_group_airplanes_can_be_led_or_used_to_follow(self):
@@ -1302,7 +1397,7 @@ class Rules(unittest.TestCase):
 
     def test_full_bot_games(self):
         for mode in MODES:
-            for options in ({}, {'advancedHui':True,'advancedDead':True,'dlc':True}):
+            for options in ({}, {'advancedHui':True,'advancedDead':True,'dlc':dict(urgent=7,aces=3,delta=True,jokers=True)}):
                 with self.subTest(mode=mode,options=options):
                     g=Game(mode,[{'name':str(i),'bot':True} for i in range(MODES[mode])],options,interactive=True)
                     initial=len(g.cards)

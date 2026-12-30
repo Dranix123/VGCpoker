@@ -1884,6 +1884,57 @@ class ConveyorRules(unittest.TestCase):
         c.turn=0;c.start_turn=None;c.enter_turn()
         self.assertIn(0,c.finished)
 
+    def test_brawl_stacking_draw_order_and_secondary_action(self):
+        groups=[['leap','equilibrium','coerce'],['mutation','extra','balance'],
+                ['extra','mutation','balance'],['balance','seven','double']]
+        players=[dict(id=i,name=str(i),skill=keys[0],skillSet=keys) for i,keys in enumerate(groups)]
+        g=ConveyorGame('conveyor',players,{'skillCount':3},interactive=False)
+        c=self.table(g,[[4],[6,7],[8],[10]])
+        self.assertEqual(c.effective_rank(0,4),10)
+        with self.assertRaises(RuleError):g.action(0,'skill',skillKey='show')
+        c.resources[0]['coerce']=3
+        g.action(0,'skill',skillKey='coerce')
+        self.assertEqual(c.resources[0]['coerce'],2)
+        c.end_deal(1)
+        self.assertTrue(c.hands[1][-1].get('deepBlue'))
+        c.end_deal(2,responded=True)
+        self.assertEqual(c.pending[0]['kind'],'harvest')
+
+    def test_brawl_pressure_uses_effective_rank_for_ai(self):
+        players=[dict(id=i,name=str(i),skill='ascend',skillSet=['ascend','pressure']) for i in range(4)]
+        g=ConveyorGame('conveyor',players,{'skillCount':2},interactive=False)
+        c=self.table(g,[[15,8],[6,7],[8],[10]])
+        self.assertIsNone(c.bot_skill_action(0,'pressure',c.hands[0],[]))
+        c.resources[0]['boost']=1
+        self.assertTrue(c.bot_skill_action(0,'pressure',c.hands[0],[]))
+
+    def test_brawl_twins_trim_before_split(self):
+        players=[dict(id=i,name=str(i),skill='balance',skillSet=['balance','twins']) for i in range(4)]
+        g=ConveyorGame('conveyor',players,{'skillCount':2},interactive=False)
+        c=g.core
+        self.assertEqual(len(c.hands[0]),20)
+        for n in (18,9):
+            self.assertEqual(g.view(0)['conveyor']['keep'],n)
+            g.action(0,'keep',[card['id'] for card in c.hands[0][:n]])
+        self.assertEqual([len(h) for h in c.hands[:2]],[9,9])
+
+    def test_bot_holds_urgent_until_threat_or_finish(self):
+        g=self.game('money','balance','anchor','balance')
+        c=self.table(g,[[18,5,5,7,9],[6,7,8,9],[4],[5,6,7]])
+        for uses in (0,3):
+            c.urgent_uses=uses
+            self.assertNotEqual(g.bot_action(0)['action'],'urgent')
+        c.urgent_uses=0
+        c.hands[3].pop()
+        move=g.bot_action(0)
+        self.assertEqual((move['effect'],move['target']),('ban',3))
+        c.hands[0]=c.hands[0][:3]
+        c.resources[0].update(turns=3,turnStart=3)
+        move=g.bot_action(0)
+        self.assertEqual((move['effect'],len(move['ids'])),('discard',3))
+        g.action(0,**move)
+        self.assertIn(0,c.finished)
+
     def test_bot_with_two_urgent_cards_discards_only_ordinary_card(self):
         g=self.game();c=self.table(g,[[18,7,18],[8,9],[10,11],[12,13]])
         move=g.bot_action(0)

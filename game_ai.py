@@ -212,9 +212,14 @@ def choice_moves(core, actor, choice):
             yield dict(action='choice', ids=ids)
 
 
-def skill_moves(core, actor, ordinary):
-    key = core.active_skill(actor)
-    if core.play_skill_blocked(actor) or actor in core.finished or 'actingFor' in core.resources[actor]:
+def skill_moves(core, actor, ordinary, key=None):
+    if key is None:
+        for skill in core.keys_for(actor):
+            for move in skill_moves(core,actor,ordinary,skill):
+                if core.secondary[actor]: move['skillKey']=skill
+                yield move
+        return
+    if not core.skill(actor,key) or core.play_skill_blocked(actor,key) or actor in core.finished or 'actingFor' in core.resources[actor]:
         return
     hand = sorted(core.hands[actor], key=lambda card: core.card_value(actor, card))
     targets = [seat for seat in core.active() if seat != actor]
@@ -321,7 +326,8 @@ def reaction_move(core, seat):
             if move.get('target') == core.turn:
                 return move
         for move in urgent_moves(core, seat, True):
-            if move.get('effect') == 'ban' and move['target'] == core.turn:
+            if (move.get('effect') == 'ban' and move['target'] == core.turn
+                    and 'anchor' not in core.keys_for(core.turn) and not core.protected(core.turn)):
                 return move
     return None
 

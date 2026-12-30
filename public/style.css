@@ -368,10 +368,6 @@ footer{gap:24px}
 .audio-controls label>span{display:flex;justify-content:space-between;font-size:15px}
 .audio-controls output{color:var(--muted);font:13px ui-monospace,monospace}
 .audio-controls input{width:100%;accent-color:var(--ink);cursor:pointer}
-.party-burst{position:fixed;z-index:9;overflow:hidden;pointer-events:none;border-radius:16px}
-.party-burst i{position:absolute;left:50%;top:50%;width:7px;height:11px;border-radius:1px}
-.party-burst i:nth-child(3n){width:7px;height:7px;border-radius:50%}
-@media(prefers-reduced-motion:reduce){.party-burst{display:none}}
 .dealing .hand .card{animation:deal-card .7s ease-out both}
 .dealing .hand .card:nth-child(3n+2){animation-delay:.09s}
 .dealing .hand .card:nth-child(3n){animation-delay:.18s}
@@ -1133,8 +1129,6 @@ footer{gap:24px}
 .shop-item:nth-child(2) .shop-art{color:#91ecff;background:radial-gradient(ellipse,#275875,#102432)}
 [data-group="titles"] .shop-art{height:54px;font-size:30px;background:#eae3d4;color:#453925}
 [data-group="titles"]:nth-child(2n) .shop-art{background:#302e29;color:#f5ce74}
-.shop-fx{position:fixed;z-index:11;overflow:hidden;pointer-events:none;display:grid;place-items:center}
-.shop-fx i{position:absolute;color:#ffe075;text-shadow:0 0 7px #ffae24;font-style:normal;opacity:0}
 @media(max-width:600px){.shop-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.shop-item{padding:7px}.shop-item>div:last-child{gap:5px}.shop-item .secondary{padding:8px}}
 
 #view .board.party-table{
@@ -1249,3 +1243,9 @@ footer{gap:24px}
 @media (orientation:landscape) and (max-height:540px){
   .skill-card strong{font-size:13px}
 }
+
+.brawl-tabs{display:flex;justify-content:center;flex-wrap:wrap;gap:5px;margin:4px auto}
+.brawl-tabs button{min-height:30px;padding:5px 10px;font-size:13px}
+
+.play-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1000}
+@media(prefers-reduced-motion:reduce){.play-fx{display:none}}
