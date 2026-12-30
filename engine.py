@@ -214,6 +214,9 @@ def interpretations(cards, mode, main, wildcard=None, pattern=(4, 14), all_aces=
     result = classifications(ranks, mode, main, pattern)
     if mode in ('landlord', 'basic') or len(cards) < 2 or not wild: return result
     fixed = Counter(ranks[i] for i in range(len(ranks)) if i not in wild)
+    if all_aces and fixed and set(fixed) <= {16,17}:
+        rr = [17 if i in wild else r for i,r in enumerate(ranks)]
+        result.extend(dict(c, suits=['J'] * len(cards)) for c in classifications(rr, mode, main, pattern))
     # Match target rank multisets to natural cards, then fill only missing ranks.
     targets = []
     n = len(cards)
@@ -603,12 +606,15 @@ class Game:
             if self.mode in ('landlord', 'basic'): raise RuleError('当前玩法没有赠牌急牌。')
             target = int(args.get('target', -1))
             if args.get('wildcard') is not None: raise RuleError('急牌赠牌按原牌点数处理。')
-            if len(cards) != 2 or sum(c['rank'] == 18 for c in cards) != 1 or target == seat or target not in range(len(self.players)) or target in self.finished:
-                raise RuleError('选择一张急牌、一张非急牌和一位仍在场的玩家。')
+            gifts = [c for c in cards if c['rank'] != 18]
+            if not gifts or len(cards) != 2 * len(gifts):
+                raise RuleError('每张急牌需搭配一张非急牌。')
+            if target == seat or target not in range(len(self.players)) or target in self.finished:
+                raise RuleError('请选择另一位仍在场的玩家。')
             self.remove(seat, cards)
-            given = next(c for c in cards if c['rank'] != 18)
-            self.hands[target].append(given)
-            given_label = {'S': '黑桃', 'H': '红桃', 'C': '梅花', 'D': '方块', 'T': 'Delta'}.get(given['suit'], '') + LABELS[given['rank']]
+            self.hands[target].extend(gifts)
+            suit_names = {'S': '黑桃', 'H': '红桃', 'C': '梅花', 'D': '方块', 'T': 'Delta'}
+            given_label = '、'.join(suit_names.get(c['suit'], '') + LABELS[c['rank']] for c in gifts)
             self.announce(self.players[seat]['name'] + '使用急牌向' + self.players[target]['name'] + '赠送【' + given_label + '】；不占出牌次数。')
             self.report(target); self.finish(seat)
             if self.phase == 'play':
@@ -701,6 +707,14 @@ class Game:
                     if wings['kind'] != old_kind: continue
                     if 'suits' in combo: wings['suits'] = combo['suits']
                     if wings not in combos: combos.append(wings)
+        if len(combos) > 1:
+            auto_wild = wildcard is None and any(
+                c.get('printedRank', c['rank']) in (13,14) if all_aces else
+                c.get('printedRank', c['rank']) == 14 and c['suit'] == 'S' for c in cards)
+            if auto_wild:
+                combos.sort(key=lambda c: (c['power'], '飞机' in c['kind'], c['value']), reverse=True)
+            elif not special:
+                combos.sort(key=lambda c: (c['power'], '飞机' not in c['kind'], c['value']))
         if special:
             if self.mode == 'landlord' or not old: raise RuleError('当前不能使用此特殊出法。')
             if self.mode == 'basic' and action not in ('cross', 'hook'): raise RuleError('基础版仅支持叉、勾。')
@@ -739,7 +753,7 @@ class Game:
             kind = {'cross': '叉', 'hook': '勾', 'dot': '死点' if direct else '点',
                     'press': '压', 'dead': '死压', 'dead4': '进阶死压', 'hui': '回'}[action]
             return {**c, 'baseKind': c['kind'], 'kind': kind}, direct
-        for combo in sorted(combos, key=lambda c: (c['power'], '飞机' not in c['kind'], c['value'])):
+        for combo in combos:
             if not old: return combo, False
             if combo['power']:
                 if not old['power'] or (combo['power'], combo['value']) > (old['power'], old['value']): return combo, False

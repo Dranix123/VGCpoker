@@ -9,7 +9,7 @@ import random
 import time
 from collections import Counter
 from typing import NamedTuple, Optional
-from engine import Game, RuleError, LABELS, RANKS, PLAIN_RANK_OFFSET, PRIORITY_ACTIONS, deck, strength, printed_rank, classifications, wildcard_rank, valid_wildcard, has_natural_card
+from engine import Game, RuleError, LABELS, RANKS, PLAIN_RANK_OFFSET, PRIORITY_ACTIONS, deck, strength, printed_rank, classifications, interpretations, wildcard_rank, valid_wildcard, has_natural_card
 from conveyor_skills import SKILLS, available, can_open
 from game_ai import reaction_move, rule_choice, skill_moves
 
@@ -415,6 +415,7 @@ class ConveyorRound(Game):
         old_advanced = self.options.get('advancedHui', False)
         state=self.resources[seat]
         key=self.active_skill(seat)
+        declaration = wildcard
         if key=='wild' and isinstance(wildcard,dict):
             wildcard=wildcard.copy()
             if not has_natural_card(transformed, wildcard):
@@ -434,16 +435,22 @@ class ConveyorRound(Game):
             old = self.last
             natural = [c['rank'] for c in cards]
             aces = natural.count(14)
-            reduced = self.skill(seat, 'formation')
-            if (action == 'play' and seat == self.turn and set(natural) <= {4, 14}
-                    and (aces >= 2 or reduced and aces == 1 and len(cards) in (3,4)) and natural.count(4) > aces
-                    and not (old and old.get('special') == 'dot' and old.get('direct') and seat != self.last_seat)):
-                normalized = [4,4,4,14,14] if reduced and aces==1 else natural
-                combo = next(c for c in classifications(normalized, 'standard', self.main) if c['kind'] == '4A4')
-                if reduced and aces==1:combo['power']=100+len(cards)
-                combo.update(n=len(cards), ranks=natural, suits=[c['suit'] for c in cards])
-                if not old or old.get('direct') and seat == self.last_seat or old.get('special') in ('play', 'hui') and (combo['power'], combo['value']) > (old['power'], old['value']):
-                    return combo, False
+            # Grade 4A4 on printed faces before any skill-based rank shifts.
+            if (action == 'play' and seat == self.turn and len(cards) >= 3
+                    and set(natural) <= ({4,13,14} if key=='wild' else {4,14})
+                    and (not old or old.get('direct') and seat == self.last_seat
+                         or old.get('special') in ('play','hui'))):
+                best = None
+                if len(cards) >= 5 and (aces or key=='wild'):
+                    options = interpretations(cards, 'standard', self.main, declaration, all_aces=key=='wild')
+                    best = max((c for c in options if c['kind']=='4A4'), key=lambda c:c['power'], default=None)
+                elif key=='formation' and aces==1 and len(cards) in (3,4):
+                    best = classifications([4,4,4,14,14], 'standard', self.main)[0]
+                    best.update(power=100+len(cards), n=len(cards), ranks=natural)
+                if best and (not old or old.get('direct') and seat == self.last_seat or
+                             (best['power'],best['value']) > (old['power'],old['value'])):
+                    best.setdefault('suits', [c['suit'] for c in cards])
+                    return best, False
             self.pattern = None
             if action=='play' and seat==self.turn and (key=='formation' or state.get('partyMode')=='bomb' and state['party'] or self.protected(seat) or state.get('bomb')):
                 eligible = {c['id'] for c in transformed if c.get('printedRank') == 14 and c['suit'] == 'S'} if aces < len(cards) else set()

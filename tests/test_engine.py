@@ -654,6 +654,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(classify([5]*3, 'basic')['kind'], '炸弹')
         self.assertEqual(classify([4,14,4], 'basic')['kind'], '4A4')
 
+    def test_wild_auto_max_and_manual_override(self):
+        g=table('standard')
+        pattern=cards([4,4,14,14],prefix='a')+cards([14],'S','w')
+        self.assertEqual(g.validate_play(0,pattern)[0]['ranks'],[4,4,14,14,4])
+        hand=cards([7,7,7],prefix='a')+cards([14],'S','w')
+        self.assertEqual(g.validate_play(0,hand)[0]['kind'],'炸弹')
+        self.assertEqual(g.validate_play(0,hand,wildcard={'w0':8})[0]['kind'],'三带一')
+        run=cards([5,6,7,8],prefix='a')+cards([14],'S','w')
+        self.assertEqual(g.validate_play(0,run)[0]['ranks'][-1],9)
+        self.assertEqual(g.validate_play(0,run,wildcard={'w0':4})[0]['ranks'][-1],4)
+
     def test_wildcards(self):
         wild = cards([14,14], 'S', 'w')
         self.assertTrue(any(c['kind']=='炸弹' for c in interpretations(cards([7,7])+wild,'standard',3)))
@@ -1036,6 +1047,22 @@ class Rules(unittest.TestCase):
             fresh=table(mode);fresh.report(0);self.assertEqual(fresh.reported,{0})
         g=table('landlord');g.report(0);self.assertFalse(g.reported)
 
+
+    def test_batch_urgent_gift(self):
+        for mode in ('standard','trio'):
+            g=table(mode)
+            g.hands[1]=cards([18,6,18,7,9],prefix='b')
+            before=list(g.hands[2])
+            ids=[c['id'] for c in g.hands[1][:4]]
+            for invalid in ([],ids[:3],ids[1:],ids+[ids[0],ids[1]]):
+                with self.assertRaises(RuleError):g.action(1,'urgent',invalid,target=2)
+            with self.assertRaises(RuleError):g.action(1,'urgent',ids,target=1)
+            self.assertEqual(g.hands[2],before)
+            g.action(1,'urgent',ids,target=2)
+            self.assertEqual([c['rank'] for c in g.hands[1]],[9])
+            self.assertEqual([c['rank'] for c in g.hands[2][len(before):]],[6,7])
+            self.assertEqual(g.turn,0)
+            self.assertTrue(any('赠送【红桃6、红桃7】' in line for line in g.log))
 
     def test_urgent_and_announcements(self):
         g=table();g.hands[0]=cards([18,6,9],prefix='a')

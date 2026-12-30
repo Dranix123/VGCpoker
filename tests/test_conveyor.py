@@ -755,6 +755,29 @@ class ConveyorRules(unittest.TestCase):
         g.action(0,'auto',[card['id'] for card in cards],wildcard={cards[2]['id']:4})
         self.assertEqual(c.last['kind'],'4A4');self.assertEqual(c.last['ranks'],[4,4,14])
 
+    def test_auto_highest_4a4_uses_printed_wildcards(self):
+        for skill,hand in [('balance',[4,4,14,14,(14,'S')]),
+                           ('balance',[4,4,4,14,14,(14,'S'),(14,'S')]),
+                           ('wild',[4,4,4,4,4,13,13,13,14])]:
+            g=self.game(skill)
+            c=self.table(g,[hand+[9],[7],[8],[10]])
+            ids=[x['id'] for x in c.hands[0][:-1]]
+            self.assertEqual(g.preview_play(0,ids),'4A4')
+            g.action(0,'auto',ids)
+            self.assertEqual(c.last['kind'],'4A4')
+            self.assertEqual(c.last['power'],100+len(hand))
+            self.assertEqual(c.last['ranks'].count(14),len(hand)//2)
+
+    def test_highest_4a4_beats_smaller_unless_declared_lower(self):
+        g=self.game('balance','wild')
+        c=self.table(g,[[4,4,4,14,14,9],[4,4,4,4,13,13,14,9],[8],[10]])
+        g.action(0,'play',[x['id'] for x in c.hands[0][:-1]])
+        ids=[x['id'] for x in c.hands[1][:-1]]
+        with self.assertRaises(RuleError):
+            g.preview_play(1,ids,{ids[4]:4,ids[5]:14})
+        g.action(1,'auto',ids)
+        self.assertEqual(c.last['power'],107)
+
     def test_4a4_uses_printed_ranks_in_previews_and_actual_play(self):
         for ranks, expected in [([4,4,4,14,14], '4A4'), ([3,3,3,13,13], '三带一对')]:
             with self.subTest(ranks=ranks):
@@ -1610,6 +1633,7 @@ class ConveyorRules(unittest.TestCase):
                     declaration={ids[0]:joker}
                     if skill=='wild' and not banned:
                         self.assertEqual(g.preview_play(0,ids,declaration),'王炸')
+                        self.assertEqual(g.preview_play(0,ids),'王炸')
                     else:
                         for wildcard in (None,declaration):
                             with self.assertRaises(RuleError):g.preview_play(0,ids,wildcard)
